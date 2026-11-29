@@ -5,9 +5,14 @@ A twitch bot, chat viewer, and song queue/request manager
 - [ ] GIFs
 - [ ] Clickable links
 - [ ] Message Effects
-- [ ] Option for stay on top
+- [x] Option for stay on top
 - [ ] Mac support
 - [ ] Linux support
+- [x] Auto updates
+- [ ] Theme editor
+- [ ] Better/clearer onboarding
+- [ ] Web sources for queue/now playing
+- [ ] Random song sort/selection
 
 ## Known Bugs
 currently no major bugs are known🤞

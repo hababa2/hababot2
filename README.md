@@ -11,6 +11,8 @@ A twitch bot, chat viewer, and song queue/request manager
 - [x] Auto updates
 - [ ] Theme editor
 - [ ] Better/clearer onboarding
+- [ ] Web sources for queue/now playing
+- [ ] Random song sort/selection
 
 ## Known Bugs
 currently no major bugs are known🤞

@@ -1,0 +1,133 @@
+name: Build, Sign, and Release Hababot2
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  release:
+    runs-on: windows-latest
+
+    env:
+      VCPKG_DEFAULT_TRIPLET: x64-windows-static
+      VCPKG_CACHE_DIR: ${{ runner.temp }}\vcpkg-cache
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      - name: Stamp Version.hpp from Git tag
+        shell: pwsh
+        run: |
+          $ver = "${{ github.ref_name }}".TrimStart("v")
+          $parts = ($ver -split "-")[0] -split "\."
+          $major = if ($parts.Length -ge 1) { [int]$parts[0] } else { 0 }
+          $minor = if ($parts.Length -ge 2) { [int]$parts[1] } else { 0 }
+          $patch = if ($parts.Length -ge 3) { [int]$parts[2] } else { 0 }
+
+          @"
+          #pragma once
+
+          #define APP_VERSION_MAJOR $major
+          #define APP_VERSION_MINOR $minor
+          #define APP_VERSION_PATCH $patch
+          #define APP_VERSION_STR   "$ver"
+
+          #ifndef RC_INVOKED
+          constexpr const char* APP_VERSION = APP_VERSION_STR;
+          #endif
+          "@ | Set-Content -Path "src/Version.hpp" -Encoding UTF8
+
+          Write-Host "Stamped Version.hpp: $major.$minor.$patch ($ver)"
+
+      - name: Restore vcpkg binary cache
+        uses: actions/cache@v6
+        with:
+          path: ${{ env.VCPKG_CACHE_DIR }}
+          key: vcpkg-x64-static-${{ hashFiles('**/vcpkg.json') }}
+          restore-keys: |
+            vcpkg-x64-static-
+
+      - name: Setup MSBuild
+        uses: microsoft/setup-msbuild@v3
+        with:
+          msbuild-architecture: x64
+
+      - name: Integrate vcpkg
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path "$env:VCPKG_CACHE_DIR" | Out-Null
+          & "$env:VCPKG_INSTALLATION_ROOT\vcpkg.exe" integrate install
+
+      - name: Build Release (x64)
+        shell: pwsh
+        env:
+          VCPKG_BINARY_SOURCES: "clear;files,${{ env.VCPKG_CACHE_DIR }},readwrite"
+        run: |
+          msbuild Hababot2.sln `
+            /p:Configuration=Release `
+            /p:Platform=x64 `
+            /p:VcpkgEnableManifest=true `
+            /p:VcpkgTriplet=x64-windows-static `
+            /p:VcpkgUseStatic=true `
+            /m
+
+      - name: Verify build output exists
+        shell: pwsh
+        run: |
+          $exe = "x64/Release/Hababot2.exe"
+          if (-not (Test-Path $exe)) {
+            throw "Expected build output not found at $exe"
+          }
+
+      #- name: Upload unsigned Hababot2.exe for SignPath
+      #  id: upload-unsigned
+      #  uses: actions/upload-artifact@v7
+      #  with:
+      #    name: hababot2-unsigned
+      #    path: x64/Release/Hababot2.exe
+      #    retention-days: 1
+
+      #- name: Sign Hababot2.exe via SignPath
+      #  uses: SignPath/github-action-submit-signing-request@v3
+      #  with:
+      #    api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+      #    organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+      #    project-slug: hababot2
+      #    signing-policy-slug: release-signing
+      #    artifact-configuration-slug: hababot2-exe
+      #    github-artifact-id: ${{ steps.upload-unsigned.outputs.artifact-id }}
+      #    wait-for-completion: true
+      #    wait-for-completion-timeout-in-seconds: 600
+      #    output-artifact-directory: signed
+
+      #- name: Verify Authenticode signature and print SHA-256
+      #  shell: pwsh
+      #  run: |
+      #    $exe = "signed/Hababot2.exe"
+      #    if (-not (Test-Path $exe)) {
+      #      throw "Signed binary not found at $exe"
+      #    }
+
+      #    $signtool = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe" |
+      #      Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
+      #    & $signtool verify /pa /v $exe
+      #    if ($LASTEXITCODE -ne 0) {
+      #      throw "Authenticode signature verification failed!"
+      #    }
+
+      #    Get-FileHash $exe -Algorithm SHA256
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v3
+        with:
+          files: x64/Release/Hababot2.exe
+          generate_release_notes: true
+          make_latest: true

@@ -66,6 +66,8 @@ void TwitchBot::Initialize(asio::io_context& ioc_, asio::ssl::context& ctx_)
 	SongQueue::LoadFromConfig();
 
 	Commands::RegisterCommands();
+
+	Updater::CheckAsync();
 }
 
 void TwitchBot::LoadFonts()

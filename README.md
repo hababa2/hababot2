@@ -5,14 +5,14 @@ A twitch bot, chat viewer, and song queue/request manager
 - [ ] GIFs
 - [ ] Clickable links
 - [ ] Message Effects
-- [x] Option for stay on top
 - [ ] Mac support
 - [ ] Linux support
 - [x] Auto updates
-- [ ] Theme editor
+- [x] Theme editor
 - [ ] Better/clearer onboarding
 - [ ] Web sources for queue/now playing
 - [ ] Random song sort/selection
+- [ ] Set request limit
 
 ## Known Bugs
 currently no major bugs are known🤞
@@ -21,7 +21,6 @@ currently no major bugs are known🤞
 - boost
 - libcpr
 - openssl
-- rmt_zlib
 - nlohmann/json
 - imgui (docking branch)
 - stb_image

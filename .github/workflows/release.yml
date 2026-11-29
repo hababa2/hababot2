@@ -70,7 +70,7 @@ jobs:
         env:
           VCPKG_BINARY_SOURCES: "clear;files,${{ runner.temp }}/vcpkg-cache,readwrite"
         run: |
-          msbuild Hababot2.sln `
+          msbuild Hababot2.slnx `
             /p:Configuration=Release `
             /p:Platform=x64 `
             /p:VcpkgEnableManifest=true `

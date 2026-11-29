@@ -1,7 +1,8 @@
 #include "Updater.hpp"
 #include "Window.hpp"
-#include "json.hpp"
+#include "Paths.hpp"
 
+#include "json.hpp"
 #include "cpr/cpr.h"
 
 #include <fstream>
@@ -26,10 +27,31 @@ std::string Updater::expectedSha256;
 
 void Updater::CleanupOldBinary()
 {
+	wchar_t buf[MAX_PATH]{};
+	DWORD len = GetModuleFileNameW(nullptr, buf, MAX_PATH);
+	if (len == 0 || len >= MAX_PATH) { return; }
+
+	std::filesystem::path oldPath = std::wstring(buf, len) + L".old";
+
 	std::error_code ec;
-	std::filesystem::path oldExe = GetCurrentExePath();
-	oldExe += L".old";
-	std::filesystem::remove(oldExe, ec);
+	if (!std::filesystem::exists(oldPath, ec)) { return; }
+
+	std::thread([oldPath]() {
+		DWORD lastErr = 0;
+		for (int attempt = 0; attempt < 20; ++attempt)
+		{
+			if (DeleteFileW(oldPath.c_str()) || GetLastError() == ERROR_FILE_NOT_FOUND)
+			{
+				return;
+			}
+			lastErr = GetLastError();
+			Sleep(250);
+		}
+
+		std::ofstream errLog(Paths::ErrorLogFile(), std::ios::app);
+		errLog << "[Updater] CleanupOldBinary failed for " << oldPath.string()
+			<< " (Win32 error " << lastErr << ")\n";
+	}).detach();
 }
 
 void Updater::CheckAsync()
@@ -122,10 +144,8 @@ void Updater::DownloadAndApplyAsync()
 		}
 
 		std::filesystem::path exePath = GetCurrentExePath();
-		std::filesystem::path newPath = exePath;
-		newPath += L".new";
-		std::filesystem::path oldPath = exePath;
-		oldPath += L".old";
+		std::filesystem::path oldPath = exePath.wstring() + L".old";
+		std::filesystem::path newPath = exePath.wstring() + L".new";
 
 		{
 			std::ofstream out(newPath, std::ios::binary | std::ios::trunc);
@@ -173,33 +193,44 @@ void Updater::DownloadAndApplyAsync()
 			return;
 		}
 
-		if (!MoveFileExW(exePath.c_str(), oldPath.c_str(), MOVEFILE_REPLACE_EXISTING) ||
-			!MoveFileExW(newPath.c_str(), exePath.c_str(), MOVEFILE_REPLACE_EXISTING))
+		DWORD err = 0;
+		if (!MoveWithRetry(exePath, oldPath, err))
 		{
-			MoveFileExW(oldPath.c_str(), exePath.c_str(), MOVEFILE_REPLACE_EXISTING);
-			std::lock_guard<std::mutex> lock(updateMtx);
-			statusMessage = "Failed to swap executable.";
-			state = UpdateState::Error;
+			std::ofstream errLog(Paths::ErrorLogFile(), std::ios::app);
+			errLog << "[Updater] Failed moving current exe to .old (Win32 error " << err << ")\n";
 			return;
 		}
 
+		if (!MoveWithRetry(newPath, exePath, err))
+		{
+			MoveWithRetry(oldPath, exePath, err);
+			std::ofstream errLog(Paths::ErrorLogFile(), std::ios::app);
+			errLog << "[Updater] Failed moving .new to exe (Win32 error " << err << ")\n";
+			return;
+		}
+
+		std::wstring cmdLine = L"\"" + exePath.wstring() + L"\"";
 		STARTUPINFOW si{};
 		si.cb = sizeof(si);
 		PROCESS_INFORMATION pi{};
-		std::wstring cmd = L"\"" + exePath.wstring() + L"\"";
 
-		if (CreateProcessW(exePath.c_str(), cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi))
+		if (CreateProcessW(
+			exePath.c_str(),
+			cmdLine.data(),
+			nullptr, nullptr, FALSE,
+			CREATE_NEW_PROCESS_GROUP,
+			nullptr,
+			exePath.parent_path().c_str(),
+			&si, &pi))
 		{
 			CloseHandle(pi.hThread);
 			CloseHandle(pi.hProcess);
-			state = UpdateState::ReadyToRestart;
-			Window::Close();
+			ExitProcess(0);
 		}
 		else
 		{
-			std::lock_guard<std::mutex> lock(updateMtx);
-			statusMessage = "Updated! Please restart Hababot2 manually.";
-			state = UpdateState::Error;
+			std::ofstream errLog(Paths::ErrorLogFile(), std::ios::app);
+			errLog << "[Updater] CreateProcessW failed (Win32 error " << GetLastError() << ")\n";
 		}
 	}).detach();
 }
@@ -307,6 +338,25 @@ std::string Updater::ComputeFileSha256(const std::filesystem::path& filePath)
 		hex.push_back(hexDigits[b & 0x0F]);
 	}
 	return hex;
+}
+
+bool Updater::MoveWithRetry(const std::filesystem::path& src, const std::filesystem::path& dst, DWORD& outErr)
+{
+	for (int attempt = 0; attempt < 20; ++attempt)
+	{
+		if (MoveFileExW(src.c_str(), dst.c_str(), MOVEFILE_REPLACE_EXISTING))
+		{
+			return true;
+		}
+
+		outErr = GetLastError();
+		if (outErr != ERROR_SHARING_VIOLATION && outErr != ERROR_ACCESS_DENIED && outErr != ERROR_LOCK_VIOLATION)
+		{
+			return false;
+		}
+		Sleep(150);
+	}
+	return false;
 }
 
 UpdateState Updater::State() { return state.load(); }

@@ -38,12 +38,13 @@ private:
 
 	static std::string NormalizeSha256Digest(std::string digest);
 	static std::string ComputeFileSha256(const std::filesystem::path& filePath);
+	static bool MoveWithRetry(const std::filesystem::path& src, const std::filesystem::path& dst, unsigned long& outErr);
 
 	static std::atomic<UpdateState> state;
 	static std::atomic<int> progress;
 
 	static constexpr inline const char* LatestReleaseApi = "https://api.github.com/repos/hababa2/Hababot2/releases/latest";
-	static constexpr inline const char* ExpectedAssetName = "hababot2.exe";
+	static constexpr inline const char* ExpectedAssetName = "Hababot2.exe";
 
 	static std::mutex updateMtx;
 	static std::string availableVersion;

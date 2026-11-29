@@ -47,6 +47,7 @@ struct QueueConfig
 {
 	bool requestsEnabled = true;
 	bool queueVisible = true;
+	int maxRequestsPerUser = 2;
 	std::vector<PersistedSongRequest> items;
 };
 

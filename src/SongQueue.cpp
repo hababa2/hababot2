@@ -698,9 +698,12 @@ void SongQueue::AddToQueue(SongRequest&& request)
 		if (existing.requester == request.requester) { ++activeRequests; }
 	}
 
-	if (activeRequests >= 2)
+	int limit = Config::data.queue.maxRequestsPerUser;
+	if (limit > 0 && activeRequests >= limit)
 	{
-		TwitchBot::SendMessage("You already have 2 songs in the queue! Wait for one to play, " + request.requester);
+		std::string unit = (limit == 1) ? "song" : "songs";
+		TwitchBot::SendMessage("You already have " + std::to_string(limit) + " " + unit +
+			" in the queue! Wait for one to play, " + request.requester);
 		return;
 	}
 

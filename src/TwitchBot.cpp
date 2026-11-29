@@ -176,6 +176,7 @@ asio::awaitable<void> TwitchBot::ConnectToRelay()
 						std::string requester = j.value("requester", "Anonymous");
 						int64_t lengthMs = j.value("length", int64_t{ 0 });
 
+						int limit = Config::data.queue.maxRequestsPerUser;
 						bool isDuplicate = false;
 						bool limitReached = false;
 						size_t queuePos = 0;
@@ -196,7 +197,7 @@ asio::awaitable<void> TwitchBot::ConnectToRelay()
 								}
 							}
 
-							if (activeRequests >= 2)
+							if (limit > 0 && activeRequests >= limit)
 							{
 								limitReached = true;
 							}
@@ -210,10 +211,11 @@ asio::awaitable<void> TwitchBot::ConnectToRelay()
 
 						if (limitReached)
 						{
+							std::string unit = (limit == 1) ? "song" : "songs";
 							SendToRelay(nlohmann::json{
 								{ "action", "request_failed" },
 								{ "requester", requester },
-								{ "error", "You already have 2 songs in the queue!" }
+								{ "error", "You already have " + std::to_string(limit) + " " + unit + " in the queue!" }
 								}.dump());
 						}
 						else if (isDuplicate)
@@ -960,8 +962,9 @@ void TwitchBot::RenderSettingsWindow()
 			if (ImGui::BeginTabItem("Queue & General"))
 			{
 				ImGui::AlignTextToFramePadding();
-				ImGui::Text(Updater::CurrentVersion().c_str());
-
+				ImGui::PushStyleColor(ImGuiCol_Text, Theme::Current().textMuted);
+				ImGui::TextUnformatted(Updater::CurrentVersion().c_str());
+				ImGui::PopStyleColor();
 				ImGui::SameLine();
 
 				if (Updater::State() == UpdateState::Available)
@@ -993,6 +996,17 @@ void TwitchBot::RenderSettingsWindow()
 				{
 					SongQueue::BroadcastState();
 				}
+
+				ImGui::SetNextItemWidth(110.0f);
+				if (ImGui::InputInt("Max Requests / User", &Config::data.queue.maxRequestsPerUser, 1, 1))
+				{
+					Config::data.queue.maxRequestsPerUser = std::clamp(Config::data.queue.maxRequestsPerUser, 0, 50);
+					Config::Save();
+				}
+				ImGui::SameLine();
+				ImGui::PushStyleColor(ImGuiCol_Text, Theme::Current().textMuted);
+				ImGui::TextUnformatted("(0 = Unlimited)");
+				ImGui::PopStyleColor();
 
 				ImGui::Spacing();
 				ImGui::PushFont(boldFont);

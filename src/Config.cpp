@@ -123,6 +123,7 @@ bool Config::Load()
 					const auto& q = j["queue"];
 					data.queue.requestsEnabled = q.value("requests_enabled", true);
 					data.queue.queueVisible = q.value("queue_visible", true);
+					data.queue.maxRequestsPerUser = std::max(0, j["queue"].value("maxRequestsPerUser", 2));
 					data.queue.items.clear();
 
 					if (q.contains("items") && q["items"].is_array())
@@ -226,6 +227,7 @@ void Config::Save()
 	j["queue"] = {
 		{ "requests_enabled", data.queue.requestsEnabled },
 		{ "queue_visible", data.queue.queueVisible },
+		{ "maxRequestsPerUser", data.queue.maxRequestsPerUser },
 		{ "items", std::move(queueItems) }
 	};
 

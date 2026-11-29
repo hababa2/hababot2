@@ -6,7 +6,7 @@
 #include <string>
 #include <filesystem>
 
-constexpr const char* APP_VERSION = "1.1.0";
+constexpr const char* APP_VERSION = "1.1.1";
 
 enum class UpdateState
 {
@@ -42,7 +42,7 @@ private:
 	static std::atomic<int> progress;
 
 	static constexpr inline const char* LatestReleaseApi = "https://api.github.com/repos/hababa2/Hababot2/releases/latest";
-	static constexpr inline const char* ExpectedAssetName = "Hababot2.exe";
+	static constexpr inline const char* ExpectedAssetName = "hababot2.exe";
 
 	static std::mutex updateMtx;
 	static std::string availableVersion;

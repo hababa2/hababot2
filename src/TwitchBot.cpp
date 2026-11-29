@@ -961,7 +961,7 @@ void TwitchBot::RenderSettingsWindow()
 			{
 				if (Updater::State() == UpdateState::Available)
 				{
-					std::string label = "Update v" + Updater::AvailableVersion();
+					std::string label = "Update to " + Updater::AvailableVersion();
 					if (ImGui::Button(label.c_str()))
 					{
 						Updater::DownloadAndApplyAsync();

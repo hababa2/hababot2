@@ -1,8 +1,13 @@
 #pragma once
 
+#include "json.hpp"
 #include "imgui.h"
+
 #include <string>
 #include <vector>
+#include <filesystem>
+
+using json = nlohmann::json;
 
 enum class ChatCardType
 {
@@ -35,6 +40,9 @@ struct CardColors
 struct ThemeData
 {
 	std::string name = "Wisteria";
+
+	bool isBuiltIn = false;
+	std::filesystem::path filePath;
 
 	ImVec4 windowBg = ImVec4(0.10f, 0.10f, 0.12f, 0.80f);
 	ImVec4 popupBg = ImVec4(0.12f, 0.12f, 0.15f, 0.96f);
@@ -83,12 +91,31 @@ public:
 	static const CardColors* GetCardColors(ChatCardType type);
 	static const std::vector<ThemeData>& GetAll();
 
+	static void RenderEditor();
+	static void EndPreview();
+
 	static bool SaveTheme(const ThemeData& theme);
+	static bool DeleteTheme(const std::string& themeName);
 
 private:
+	static void RegisterBuiltInThemes();
+	static void LoadCustomThemesFromDisk();
+
+	static std::string Slugify(std::string_view name);
+	static void SyncDraftFromActive();
+	static json CardToJson(const CardColors& c);
+
+	static ImVec4 ParseHexColor(std::string_view hex, const ImVec4& fallback);
+	static std::string ToHexColor(const ImVec4& c);
+	static void ReadColor(const json& j, const char* key, ImVec4& dst);
+	static void ReadCard(const json& j, const char* key, CardColors& dst);
+
 	static std::vector<ThemeData> themes;
 	static size_t activeIndex;
 
-	static void RegisterBuiltInThemes();
-	static void LoadCustomThemesFromDisk();
+	static bool previewActive;
+	static bool draftLoaded;
+	static ThemeData draftTheme;
+	static char nameBuf[64];
+	static std::string editorStatus;
 };

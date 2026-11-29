@@ -604,7 +604,7 @@ void SongQueue::LoadDefaultAlbumArt()
 		EmbeddedResource embedded = Paths::LoadEmbeddedResource(IDR_DEFAULT_ALBUM);
 		if (embedded.data && embedded.size > 0)
 		{
-			defaultAlbumArt = CreateSrvFromMemory(Window::GetDevice(), Window::GetContext(), embedded.data, embedded.size);
+			defaultAlbumArt = CreateSrvFromMemory(Window::GetDevice(), Window::GetContext(), embedded.data, (int)embedded.size);
 		}
 	}
 }

@@ -6,121 +6,13 @@
 #include "Theme.hpp"
 #include "Paths.hpp"
 
-#include <cpr/cpr.h>
-
 #include <iostream>
 
-namespace
-{
-	struct PendingGift
-	{
-		std::string gifter;
-		std::string userId;
-		std::string username;
-		std::string colorHex = "#9146FF";
-		std::string tier = "Tier 1";
-		int expectedTotal = 0;
-		int cumulativeTotal = 0;
-		bool hasSummary = false;
-		std::vector<std::string> recipients;
-	};
-
-	std::optional<asio::any_io_executor> eventExecutor;
-	std::mutex pendingGiftMtx;
-	std::unordered_map<std::string, PendingGift> pendingGifts;
-
-	std::string JoinRecipients(const std::vector<std::string>& names)
-	{
-		if (names.empty()) { return ""; }
-		if (names.size() == 1) { return names[0]; }
-		if (names.size() == 2) { return names[0] + " and " + names[1]; }
-
-		std::string out;
-		for (size_t i = 0; i < names.size(); ++i)
-		{
-			if (i > 0)
-			{
-				out += (i + 1 == names.size()) ? ", and " : ", ";
-			}
-			out += names[i];
-		}
-		return out;
-	}
-
-	void SendGiftCard(const PendingGift& gift)
-	{
-		ChatMessage msg{};
-		msg.isAlert = true;
-		msg.userId = gift.userId;
-		msg.username = gift.username;
-		msg.displayName = gift.gifter;
-		msg.colorHex = gift.colorHex;
-
-		msg.cardType = ChatCardType::Gift;
-
-		int count = std::max(gift.expectedTotal, static_cast<int>(gift.recipients.size()));
-
-		if (count <= 1 && gift.recipients.size() == 1)
-		{
-			msg.headerText = "Gift Sub • " + gift.tier;
-			msg.text = gift.gifter + " gifted a " + gift.tier + " sub to " + gift.recipients[0] + "!";
-			if (gift.cumulativeTotal > 1)
-			{
-				msg.text += " (" + std::to_string(gift.cumulativeTotal) + " total gifted)";
-			}
-		}
-		else
-		{
-			msg.headerText = "Community Gift (" + gift.tier + ") • " + std::to_string(count) + " Subs";
-			if (gift.cumulativeTotal > count)
-			{
-				msg.headerText += " • " + std::to_string(gift.cumulativeTotal) + " Total";
-			}
-
-			if (!gift.recipients.empty())
-			{
-				msg.text = gift.gifter + " gifted " + std::to_string(count) + " " + gift.tier +
-					" subs to: " + JoinRecipients(gift.recipients) + "!";
-			}
-			else
-			{
-				msg.text = gift.gifter + " gifted " + std::to_string(count) + " " + gift.tier +
-					" subs to the community!";
-			}
-		}
-
-		msg.segments.push_back(TextSegment{ msg.text });
-		std::cout << "[EVENTSUB] " << msg.headerText << " | " << msg.text << '\n';
-		TwitchBot::SendAlert(msg);
-	}
-
-	void FlushPendingGift(const std::string& giftId)
-	{
-		PendingGift ready;
-		{
-			std::lock_guard<std::mutex> lock(pendingGiftMtx);
-			auto it = pendingGifts.find(giftId);
-			if (it == pendingGifts.end()) { return; }
-			ready = std::move(it->second);
-			pendingGifts.erase(it);
-		}
-
-		SendGiftCard(ready);
-	}
-
-	void ScheduleGiftFallback(const std::string& giftId)
-	{
-		if (!eventExecutor.has_value()) { return; }
-
-		asio::co_spawn(*eventExecutor, [giftId]() -> awaitable<void> {
-			asio::steady_timer timer(co_await asio::this_coro::executor, std::chrono::seconds(3));
-			co_await timer.async_wait(asio::use_awaitable);
-			FlushPendingGift(giftId);
-		}, asio::detached);
-	}
-}
-
 std::string Events::sessionId;
+
+std::optional<asio::any_io_executor> Events::eventExecutor;
+std::mutex Events::pendingGiftMtx;
+std::unordered_map<std::string, Events::PendingGift> Events::pendingGifts;
 
 awaitable<void> Events::Run()
 {
@@ -584,6 +476,96 @@ void Events::ProcessChatNotification(const JsonType& event)
 
 	std::cout << "[EVENTSUB] " << msg.headerText << " | " << msg.text << '\n';
 	TwitchBot::SendAlert(msg);
+}
+
+std::string Events::JoinRecipients(const std::vector<std::string>& names)
+{
+	if (names.empty()) { return ""; }
+	if (names.size() == 1) { return names[0]; }
+	if (names.size() == 2) { return names[0] + " and " + names[1]; }
+
+	std::string out;
+	for (size_t i = 0; i < names.size(); ++i)
+	{
+		if (i > 0)
+		{
+			out += (i + 1 == names.size()) ? ", and " : ", ";
+		}
+		out += names[i];
+	}
+	return out;
+}
+
+void Events::SendGiftCard(const PendingGift& gift)
+{
+	ChatMessage msg{};
+	msg.isAlert = true;
+	msg.userId = gift.userId;
+	msg.username = gift.username;
+	msg.displayName = gift.gifter;
+	msg.colorHex = gift.colorHex;
+
+	msg.cardType = ChatCardType::Gift;
+
+	int count = std::max(gift.expectedTotal, static_cast<int>(gift.recipients.size()));
+
+	if (count <= 1 && gift.recipients.size() == 1)
+	{
+		msg.headerText = "Gift Sub • " + gift.tier;
+		msg.text = gift.gifter + " gifted a " + gift.tier + " sub to " + gift.recipients[0] + "!";
+		if (gift.cumulativeTotal > 1)
+		{
+			msg.text += " (" + std::to_string(gift.cumulativeTotal) + " total gifted)";
+		}
+	}
+	else
+	{
+		msg.headerText = "Community Gift (" + gift.tier + ") • " + std::to_string(count) + " Subs";
+		if (gift.cumulativeTotal > count)
+		{
+			msg.headerText += " • " + std::to_string(gift.cumulativeTotal) + " Total";
+		}
+
+		if (!gift.recipients.empty())
+		{
+			msg.text = gift.gifter + " gifted " + std::to_string(count) + " " + gift.tier +
+				" subs to: " + JoinRecipients(gift.recipients) + "!";
+		}
+		else
+		{
+			msg.text = gift.gifter + " gifted " + std::to_string(count) + " " + gift.tier +
+				" subs to the community!";
+		}
+	}
+
+	msg.segments.push_back(TextSegment{ msg.text });
+	std::cout << "[EVENTSUB] " << msg.headerText << " | " << msg.text << '\n';
+	TwitchBot::SendAlert(msg);
+}
+
+void Events::FlushPendingGift(const std::string& giftId)
+{
+	PendingGift ready;
+	{
+		std::lock_guard<std::mutex> lock(pendingGiftMtx);
+		auto it = pendingGifts.find(giftId);
+		if (it == pendingGifts.end()) { return; }
+		ready = std::move(it->second);
+		pendingGifts.erase(it);
+	}
+
+	SendGiftCard(ready);
+}
+
+void Events::ScheduleGiftFallback(const std::string& giftId)
+{
+	if (!eventExecutor.has_value()) { return; }
+
+	asio::co_spawn(*eventExecutor, [giftId]() -> awaitable<void> {
+		asio::steady_timer timer(co_await asio::this_coro::executor, std::chrono::seconds(3));
+		co_await timer.async_wait(asio::use_awaitable);
+		FlushPendingGift(giftId);
+	}, asio::detached);
 }
 
 void Events::SubscribeToEvent(const std::string& type, const std::string& version)

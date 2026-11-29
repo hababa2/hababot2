@@ -47,6 +47,9 @@ unsigned long Window::style;
 HINSTANCE__* Window::instance;
 HWND__* Window::hWnd;
 
+HWND__* Window::hookedQueueHwnd;
+WNDPROC Window::origQueueWndProc = nullptr;
+
 HICON__* Window::currentCursor;
 HICON__* Window::arrow;
 HICON__* Window::hand;
@@ -314,6 +317,47 @@ void Window::SetAlwaysOnTop(bool enabled)
 		0, 0, 0, 0,
 		SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE
 	);
+}
+
+void Window::EnableNativeTitleBarDrag(void* platformHandle)
+{
+	HWND targetHwnd = static_cast<HWND>(platformHandle);
+	if (!targetHwnd || targetHwnd == hWnd || targetHwnd == hookedQueueHwnd) { return; }
+
+	if (GetPropW(targetHwnd, L"HababotQueueInit") == nullptr)
+	{
+		SetPropW(targetHwnd, L"HababotQueueInit", reinterpret_cast<HANDLE>(1));
+
+		if (hookedQueueHwnd && origQueueWndProc && IsWindow(hookedQueueHwnd))
+		{
+			SetWindowLongPtrW(hookedQueueHwnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(origQueueWndProc));
+		}
+
+		LONG_PTR winStyle = GetWindowLongPtrW(targetHwnd, GWL_STYLE);
+		if ((winStyle & WS_MINIMIZEBOX) == 0)
+		{
+			SetWindowLongPtrW(targetHwnd, GWL_STYLE, winStyle | WS_MINIMIZEBOX);
+		}
+
+		origQueueWndProc = reinterpret_cast<WNDPROC>(
+			SetWindowLongPtrW(targetHwnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(QueueViewportWndProc)));
+		hookedQueueHwnd = targetHwnd;
+
+		MARGINS margins = { -1, -1, -1, -1 };
+		DwmExtendFrameIntoClientArea(targetHwnd, &margins);
+
+		SetWindowPos(targetHwnd, nullptr, 0, 0, 0, 0,
+			SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+	}
+}
+
+void Window::MinimizeWindow(void* platformHandle)
+{
+	HWND targetHwnd = static_cast<HWND>(platformHandle);
+	if (targetHwnd)
+	{
+		ShowWindow(targetHwnd, SW_MINIMIZE);
+	}
 }
 
 void Window::SetRenderCallback(std::function<void()> callback)
@@ -598,134 +642,87 @@ LRESULT __stdcall Window::WindowsMessageProc(HWND hWnd, UINT msg, WPARAM wParam,
 	return DefWindowProcW(hWnd, msg, wParam, lParam);
 }
 
-namespace
+LRESULT CALLBACK Window::QueueViewportWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
 {
-	HWND hookedQueueHwnd = nullptr;
-	WNDPROC origQueueWndProc = nullptr;
-
-	LRESULT CALLBACK QueueViewportWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
+	switch (msg)
 	{
-		switch (msg)
+	case WM_ERASEBKGND: {} return 1;
+	case WM_NCDESTROY: {
+		KillTimer(hwnd, ResizeTimerId);
+
+		WNDPROC prev = origQueueWndProc;
+		if (hwnd == hookedQueueHwnd)
 		{
-		case WM_ERASEBKGND: {} return 1;
-		case WM_NCDESTROY: {
-			KillTimer(hwnd, ResizeTimerId);
-
-			WNDPROC prev = origQueueWndProc;
-			if (hwnd == hookedQueueHwnd)
-			{
-				SetWindowLongPtrW(hwnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(prev));
-				hookedQueueHwnd = nullptr;
-				origQueueWndProc = nullptr;
-			}
-			return prev ? CallWindowProcW(prev, hwnd, msg, wParam, lParam)
-				: DefWindowProcW(hwnd, msg, wParam, lParam);
-		} break;
-		case WM_ENTERSIZEMOVE: {
-			Window::resizing = true;
-			SetTimer(hwnd, ResizeTimerId, 16, nullptr);
-		} break;
-		case WM_EXITSIZEMOVE: {
-			KillTimer(hwnd, ResizeTimerId);
-			Window::resizing = false;
-
-			RECT rc{};
-			if (GetWindowRect(hwnd, &rc))
-			{
-				Config::data.window.queueWinX = rc.left;
-				Config::data.window.queueWinY = rc.top;
-				Config::data.window.queueWinW = rc.right - rc.left;
-				Config::data.window.queueWinH = rc.bottom - rc.top;
-				Config::data.window.hasSavedQueueBounds = true;
-				Config::Save();
-			}
-		} break;
-		case WM_TIMER: {
-			if (wParam == ResizeTimerId)
-			{
-				Window::RenderModalFrame();
-				return 0;
-			}
-		} break;
-		case WM_SIZE: {
-			LRESULT res = CallWindowProcW(origQueueWndProc, hwnd, msg, wParam, lParam);
-			if (wParam != SIZE_MINIMIZED)
-			{
-				Window::RenderModalFrame();
-			}
-			return res;
+			SetWindowLongPtrW(hwnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(prev));
+			hookedQueueHwnd = nullptr;
+			origQueueWndProc = nullptr;
 		}
-		case WM_NCHITTEST: {
-			LRESULT baseHit = CallWindowProcW(origQueueWndProc, hwnd, msg, wParam, lParam);
-			if (baseHit == HTTRANSPARENT) { return HTTRANSPARENT; }
+		return prev ? CallWindowProcW(prev, hwnd, msg, wParam, lParam)
+			: DefWindowProcW(hwnd, msg, wParam, lParam);
+	} break;
+	case WM_ENTERSIZEMOVE: {
+		Window::resizing = true;
+		SetTimer(hwnd, ResizeTimerId, 16, nullptr);
+	} break;
+	case WM_EXITSIZEMOVE: {
+		KillTimer(hwnd, ResizeTimerId);
+		Window::resizing = false;
 
-			POINT pt = { GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
-			ScreenToClient(hwnd, &pt);
-
-			RECT rc;
-			GetClientRect(hwnd, &rc);
-
-			constexpr int border = 8;
-			constexpr int titleBarHeight = 32;
-			constexpr int headerBtnsWidth = 120;
-
-			if (pt.x < border && pt.y < border) { return HTTOPLEFT; }
-			if (pt.x > rc.right - border && pt.y < border) { return HTTOPRIGHT; }
-			if (pt.x < border && pt.y > rc.bottom - border) { return HTBOTTOMLEFT; }
-			if (pt.x > rc.right - border && pt.y > rc.bottom - border) { return HTBOTTOMRIGHT; }
-			if (pt.x < border) { return HTLEFT; }
-			if (pt.x > rc.right - border) { return HTRIGHT; }
-			if (pt.y < border) { return HTTOP; }
-			if (pt.y > rc.bottom - border) { return HTBOTTOM; }
-
-			if (pt.y >= 0 && pt.y < titleBarHeight && pt.x < rc.right - headerBtnsWidth)
-			{
-				return HTCAPTION;
-			}
-		} return HTCLIENT;
-		}
-
-		return CallWindowProcW(origQueueWndProc, hwnd, msg, wParam, lParam);
-	}
-}
-
-void Window::EnableNativeTitleBarDrag(void* platformHandle)
-{
-	HWND targetHwnd = static_cast<HWND>(platformHandle);
-	if (!targetHwnd || targetHwnd == hWnd || targetHwnd == hookedQueueHwnd) { return; }
-
-	if (GetPropW(targetHwnd, L"HababotQueueInit") == nullptr)
-	{
-		SetPropW(targetHwnd, L"HababotQueueInit", reinterpret_cast<HANDLE>(1));
-
-		if (hookedQueueHwnd && origQueueWndProc && IsWindow(hookedQueueHwnd))
+		RECT rc{};
+		if (GetWindowRect(hwnd, &rc))
 		{
-			SetWindowLongPtrW(hookedQueueHwnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(origQueueWndProc));
+			Config::data.window.queueWinX = rc.left;
+			Config::data.window.queueWinY = rc.top;
+			Config::data.window.queueWinW = rc.right - rc.left;
+			Config::data.window.queueWinH = rc.bottom - rc.top;
+			Config::data.window.hasSavedQueueBounds = true;
+			Config::Save();
 		}
-
-		LONG_PTR winStyle = GetWindowLongPtrW(targetHwnd, GWL_STYLE);
-		if ((winStyle & WS_MINIMIZEBOX) == 0)
+	} break;
+	case WM_TIMER: {
+		if (wParam == ResizeTimerId)
 		{
-			SetWindowLongPtrW(targetHwnd, GWL_STYLE, winStyle | WS_MINIMIZEBOX);
+			Window::RenderModalFrame();
+			return 0;
 		}
-
-		origQueueWndProc = reinterpret_cast<WNDPROC>(
-			SetWindowLongPtrW(targetHwnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(QueueViewportWndProc)));
-		hookedQueueHwnd = targetHwnd;
-
-		MARGINS margins = { -1, -1, -1, -1 };
-		DwmExtendFrameIntoClientArea(targetHwnd, &margins);
-
-		SetWindowPos(targetHwnd, nullptr, 0, 0, 0, 0,
-			SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+	} break;
+	case WM_SIZE: {
+		LRESULT res = CallWindowProcW(origQueueWndProc, hwnd, msg, wParam, lParam);
+		if (wParam != SIZE_MINIMIZED)
+		{
+			Window::RenderModalFrame();
+		}
+		return res;
 	}
-}
+	case WM_NCHITTEST: {
+		LRESULT baseHit = CallWindowProcW(origQueueWndProc, hwnd, msg, wParam, lParam);
+		if (baseHit == HTTRANSPARENT) { return HTTRANSPARENT; }
 
-void Window::MinimizeWindow(void* platformHandle)
-{
-	HWND targetHwnd = static_cast<HWND>(platformHandle);
-	if (targetHwnd)
-	{
-		ShowWindow(targetHwnd, SW_MINIMIZE);
+		POINT pt = { GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
+		ScreenToClient(hwnd, &pt);
+
+		RECT rc;
+		GetClientRect(hwnd, &rc);
+
+		constexpr int border = 8;
+		constexpr int titleBarHeight = 32;
+		constexpr int headerBtnsWidth = 120;
+
+		if (pt.x < border && pt.y < border) { return HTTOPLEFT; }
+		if (pt.x > rc.right - border && pt.y < border) { return HTTOPRIGHT; }
+		if (pt.x < border && pt.y > rc.bottom - border) { return HTBOTTOMLEFT; }
+		if (pt.x > rc.right - border && pt.y > rc.bottom - border) { return HTBOTTOMRIGHT; }
+		if (pt.x < border) { return HTLEFT; }
+		if (pt.x > rc.right - border) { return HTRIGHT; }
+		if (pt.y < border) { return HTTOP; }
+		if (pt.y > rc.bottom - border) { return HTBOTTOM; }
+
+		if (pt.y >= 0 && pt.y < titleBarHeight && pt.x < rc.right - headerBtnsWidth)
+		{
+			return HTCAPTION;
+		}
+	} return HTCLIENT;
 	}
+
+	return CallWindowProcW(origQueueWndProc, hwnd, msg, wParam, lParam);
 }

@@ -6,12 +6,32 @@
 #include <boost/beast.hpp>
 #include <boost/beast/ssl.hpp>
 
+#include <cpr/cpr.h>
+
+#include <string>
+#include <vector>
+
+namespace asio = boost::asio;
+
 using JsonType = nlohmann::json_abi_v3_12_0::basic_json<>::value_type;
 
 struct ChatMessage;
 
 class Events
 {
+	struct PendingGift
+	{
+		std::string gifter;
+		std::string userId;
+		std::string username;
+		std::string colorHex = "#9146FF";
+		std::string tier = "Tier 1";
+		int expectedTotal = 0;
+		int cumulativeTotal = 0;
+		bool hasSummary = false;
+		std::vector<std::string> recipients;
+	};
+
 public:
     static boost::asio::awaitable<void> Run();
     static void ParseMessage(const std::string& rawJson);
@@ -27,5 +47,14 @@ private:
 	static bool HasVisibleText(std::string_view sv);
 	static bool PopulateMessageFragments(const nlohmann::json& event, ChatMessage& msg);
 
+	static std::string JoinRecipients(const std::vector<std::string>& names);
+	static void SendGiftCard(const PendingGift& gift);
+	static void FlushPendingGift(const std::string& giftId);
+	static void ScheduleGiftFallback(const std::string& giftId);
+
     static std::string sessionId;
+
+	static std::optional<asio::any_io_executor> eventExecutor;
+	static std::mutex pendingGiftMtx;
+	static std::unordered_map<std::string, PendingGift> pendingGifts;
 };

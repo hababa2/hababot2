@@ -3,63 +3,18 @@
 #include "Config.hpp"
 #include "Paths.hpp"
 
-#include "json.hpp"
-
 #include <filesystem>
 #include <fstream>
 #include <charconv>
 
-using json = nlohmann::json;
-
 std::vector<ThemeData> Theme::themes;
 size_t Theme::activeIndex = 0;
 
-namespace
-{
-	ImVec4 ParseHexColor(std::string_view hex, const ImVec4& fallback)
-	{
-		if (hex.empty() || hex[0] != '#') { return fallback; }
-		hex.remove_prefix(1);
-		if (hex.size() != 6 && hex.size() != 8) { return fallback; }
-
-		auto parseByte = [&](size_t offset) -> float {
-			unsigned int val = 0;
-			std::from_chars(hex.data() + offset, hex.data() + offset + 2, val, 16);
-			return static_cast<float>(val) / 255.0f;
-		};
-
-		float r = parseByte(0);
-		float g = parseByte(2);
-		float b = parseByte(4);
-		float a = (hex.size() == 8) ? parseByte(6) : 1.0f;
-		return ImVec4(r, g, b, a);
-	}
-
-	std::string ToHexColor(const ImVec4& c)
-	{
-		auto byte = [](float v) { return static_cast<unsigned int>(std::clamp(v, 0.0f, 1.0f) * 255.0f + 0.5f); };
-		char buf[16];
-		snprintf(buf, sizeof(buf), "#%02X%02X%02X%02X", byte(c.x), byte(c.y), byte(c.z), byte(c.w));
-		return std::string(buf);
-	}
-
-	void ReadColor(const json& j, const char* key, ImVec4& dst)
-	{
-		if (j.contains(key) && j[key].is_string())
-		{
-			dst = ParseHexColor(j[key].get<std::string>(), dst);
-		}
-	}
-
-	void ReadCard(const json& j, const char* key, CardColors& dst)
-	{
-		if (!j.contains(key) || !j[key].is_object()) { return; }
-		const json& obj = j[key];
-		ReadColor(obj, "header", dst.header);
-		ReadColor(obj, "background", dst.background);
-		ReadColor(obj, "accent", dst.accent);
-	}
-}
+bool Theme::previewActive = false;
+bool Theme::draftLoaded = false;
+ThemeData Theme::draftTheme{};
+char Theme::nameBuf[64]{};
+std::string Theme::editorStatus;
 
 void Theme::Initialize(const std::string& activeThemeName)
 {
@@ -67,6 +22,180 @@ void Theme::Initialize(const std::string& activeThemeName)
 	if (!SetActive(activeThemeName))
 	{
 		activeIndex = 0;
+		ApplyToImGui();
+	}
+}
+
+void Theme::RenderEditor()
+{
+	if (!draftLoaded) { SyncDraftFromActive(); }
+
+	ImGui::SetNextItemWidth(210.0f);
+	if (ImGui::InputText("##ThemeName", nameBuf, sizeof(nameBuf)))
+	{
+		draftTheme.name = nameBuf;
+	}
+
+	ImGui::SameLine();
+	if (ImGui::Button("Save"))
+	{
+		if (draftTheme.name.empty()) { draftTheme.name = "Custom Theme"; }
+		if (SaveTheme(draftTheme)) { editorStatus = "Saved \"" + draftTheme.name + "\""; }
+		else { editorStatus = "Failed to save theme."; }
+	}
+
+	ImGui::SameLine();
+	if (ImGui::Button("Save As Copy"))
+	{
+		draftTheme.isBuiltIn = false;
+		draftTheme.filePath.clear();
+		draftTheme.name += " Copy";
+		snprintf(nameBuf, sizeof(nameBuf), "%s", draftTheme.name.c_str());
+		if (SaveTheme(draftTheme)) { editorStatus = "Created \"" + draftTheme.name + "\""; }
+	}
+
+	ImGui::SameLine();
+	if (ImGui::Button("Revert"))
+	{
+		previewActive = false;
+		ApplyToImGui();
+		SyncDraftFromActive();
+		editorStatus = "Reverted unsaved changes.";
+	}
+
+	bool requestDelete = false;
+	std::string deleteTargetName;
+
+	const ThemeData& savedActive = themes[activeIndex];
+	if (!savedActive.isBuiltIn && !savedActive.filePath.empty())
+	{
+		ImGui::SameLine();
+		ImGui::PushStyleColor(ImGuiCol_Button, draftTheme.closeActive);
+		ImGui::PushStyleColor(ImGuiCol_ButtonHovered, draftTheme.closeHovered);
+		if (ImGui::Button("Delete"))
+		{
+			requestDelete = true;
+			deleteTargetName = savedActive.name;
+		}
+		ImGui::PopStyleColor(2);
+	}
+
+	if (requestDelete)
+	{
+		if (DeleteTheme(deleteTargetName))
+		{
+			editorStatus = "Theme deleted.";
+		}
+	}
+
+	if (!editorStatus.empty())
+	{
+		ImGui::PushStyleColor(ImGuiCol_Text, draftTheme.textMuted);
+		ImGui::TextUnformatted(editorStatus.c_str());
+		ImGui::PopStyleColor();
+	}
+
+	ImGui::Separator();
+
+	bool changed = false;
+	constexpr ImGuiColorEditFlags pickerFlags =
+		ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_AlphaPreviewHalf | ImGuiColorEditFlags_AlphaBar;
+
+	auto colorRow = [&](const char* label, ImVec4& col, bool editAlpha = true) {
+		ImGuiColorEditFlags f = editAlpha ? pickerFlags : (ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_NoAlpha);
+		if (ImGui::ColorEdit4(label, &col.x, f)) { changed = true; }
+	};
+
+	auto cardRow = [&](const char* id, const char* sampleHeader, const char* sampleBody, CardColors& card) {
+		ImGui::PushID(id);
+
+		ImDrawList* dl = ImGui::GetWindowDrawList();
+		ImVec2 pMin = ImGui::GetCursorScreenPos();
+		float previewW = 290.0f;
+		float previewH = 44.0f;
+		ImVec2 pMax(pMin.x + previewW, pMin.y + previewH);
+
+		dl->AddRectFilled(pMin, pMax, ImGui::ColorConvertFloat4ToU32(card.background), 3.0f);
+		if (card.accent.w > 0.0f)
+		{
+			dl->AddRectFilled(pMin, ImVec2(pMin.x + 3.0f, pMax.y), ImGui::ColorConvertFloat4ToU32(card.accent));
+		}
+		dl->AddText(ImVec2(pMin.x + 10.0f, pMin.y + 4.0f),
+			ImGui::ColorConvertFloat4ToU32(card.header), sampleHeader);
+		dl->AddText(ImVec2(pMin.x + 10.0f, pMin.y + 22.0f),
+			ImGui::ColorConvertFloat4ToU32(draftTheme.text), sampleBody);
+
+		ImGui::Dummy(ImVec2(previewW, previewH));
+
+		ImGui::SameLine(0.0f, 12.0f);
+		ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 10.0f);
+		if (ImGui::ColorEdit4("Header", &card.header.x, pickerFlags)) { changed = true; }
+		ImGui::SameLine(0.0f, 10.0f);
+		if (ImGui::ColorEdit4("Bg", &card.background.x, pickerFlags)) { changed = true; }
+		ImGui::SameLine(0.0f, 10.0f);
+		if (ImGui::ColorEdit4("Bar", &card.accent.x, pickerFlags)) { changed = true; }
+
+		ImGui::PopID();
+	};
+
+	ImGui::BeginChild("ThemeEditorScroll", ImVec2(610.0f, 360.0f), false);
+
+	if (ImGui::CollapsingHeader("Window & Chrome", ImGuiTreeNodeFlags_DefaultOpen))
+	{
+		if (ImGui::BeginTable("ChromeColors", 2, ImGuiTableFlags_SizingStretchSame))
+		{
+			ImGui::TableNextRow();
+			ImGui::TableSetColumnIndex(0);
+			colorRow("Window Background", draftTheme.windowBg, false);
+			colorRow("Popup Background", draftTheme.popupBg);
+			colorRow("Title Bar", draftTheme.titleBar);
+			colorRow("Title Bar Text", draftTheme.titleBarText);
+			colorRow("Primary Text", draftTheme.text);
+			colorRow("Muted Text", draftTheme.textMuted);
+			colorRow("Deleted Text", draftTheme.textDeleted);
+			colorRow("Border", draftTheme.border);
+
+			ImGui::TableSetColumnIndex(1);
+			colorRow("Accent", draftTheme.accent);
+			colorRow("Accent Hovered", draftTheme.accentHovered);
+			colorRow("Accent Active", draftTheme.accentActive);
+			colorRow("Surface", draftTheme.surface);
+			colorRow("Surface Hovered", draftTheme.surfaceHovered);
+			colorRow("Close Hovered", draftTheme.closeHovered);
+			colorRow("Close Active", draftTheme.closeActive);
+			colorRow("Hype Train Bar", draftTheme.hypeTrainBar);
+
+			ImGui::EndTable();
+		}
+	}
+
+	ImGui::Spacing();
+
+	if (ImGui::CollapsingHeader("Chat & Event Cards", ImGuiTreeNodeFlags_DefaultOpen))
+	{
+		cardRow("mention", "Mention / Reply", "Hey streamer, great run!", draftTheme.mention);
+		cardRow("highlighted", "Highlighted Message", "Check out this highlight!", draftTheme.highlighted);
+		cardRow("firstChat", "First Time Chatter", "Hi everyone, love the drums!", draftTheme.firstChat);
+		cardRow("raider", "Raider From Channel", "Raid hype!", draftTheme.raider);
+		cardRow("returning", "Returning Chatter", "Good to be back!", draftTheme.returning);
+		cardRow("follow", "New Follow", "Viewer followed the channel!", draftTheme.follow);
+		cardRow("sub", "New Sub / Resub", "Subscribed with Tier 1!", draftTheme.sub);
+		cardRow("gift", "Gift Sub", "Gifted 5 Tier 1 subs!", draftTheme.gift);
+		cardRow("bits", "Bits Cheer", "Cheered 500 bits!", draftTheme.bits);
+		cardRow("raid", "Incoming Raid", "Raiding with a party of 42!", draftTheme.raid);
+		cardRow("redemption", "Channel Points", "Redeemed: Hydrate", draftTheme.redemption);
+		cardRow("shoutout", "Shoutout", "Shoutout to Friend!", draftTheme.shoutout);
+		cardRow("hypeTrain", "Hype Train", "A hype train has just started!", draftTheme.hypeTrain);
+		cardRow("earlyBird1st", "EARLY BIRD (1st)", "1st early bird to the stream!", draftTheme.earlyBird1st);
+		cardRow("earlyBird2nd", "EARLY BIRD (2nd)", "2nd early bird to the stream!", draftTheme.earlyBird2nd);
+		cardRow("earlyBird3rd", "EARLY BIRD (3rd)", "3rd early bird to the stream!", draftTheme.earlyBird3rd);
+	}
+
+	ImGui::EndChild();
+
+	if (changed)
+	{
+		previewActive = true;
 		ApplyToImGui();
 	}
 }
@@ -85,10 +214,13 @@ void Theme::ReloadThemes()
 
 void Theme::RegisterBuiltInThemes()
 {
-	themes.push_back(ThemeData{});
+	ThemeData wisteria{};
+	wisteria.isBuiltIn = true;
+	themes.push_back(std::move(wisteria));
 
 	ThemeData slate{};
 	slate.name = "Midnight Slate";
+	slate.isBuiltIn = true;
 	slate.windowBg = { 0.07f, 0.08f, 0.10f, 0.85f };
 	slate.popupBg = { 0.09f, 0.10f, 0.13f, 0.96f };
 	slate.titleBar = { 0.16f, 0.20f, 0.27f, 1.00f };
@@ -100,6 +232,7 @@ void Theme::RegisterBuiltInThemes()
 
 	ThemeData crimson{};
 	crimson.name = "Crimson Dark";
+	crimson.isBuiltIn = true;
 	crimson.windowBg = { 0.08f, 0.07f, 0.08f, 0.85f };
 	crimson.popupBg = { 0.11f, 0.09f, 0.10f, 0.96f };
 	crimson.titleBar = { 0.55f, 0.14f, 0.18f, 1.00f };
@@ -129,6 +262,8 @@ void Theme::LoadCustomThemesFromDisk()
 
 		ThemeData t{};
 		t.name = j.value("name", entry.path().stem().string());
+		t.isBuiltIn = false;
+		t.filePath = entry.path();
 
 		if (j.contains("ui") && j["ui"].is_object())
 		{
@@ -186,6 +321,8 @@ bool Theme::SetActive(const std::string& themeName)
 		if (themes[i].name == themeName)
 		{
 			activeIndex = i;
+			previewActive = false;
+			draftLoaded = false;
 			ApplyToImGui();
 			return true;
 		}
@@ -197,7 +334,7 @@ void Theme::ApplyToImGui()
 {
 	if (themes.empty() || ImGui::GetCurrentContext() == nullptr) { return; }
 
-	const ThemeData& t = themes[activeIndex];
+	const ThemeData& t = Current();
 	ImGuiStyle& style = ImGui::GetStyle();
 	ImVec4* colors = style.Colors;
 
@@ -245,9 +382,108 @@ void Theme::ApplyToImGui()
 	colors[ImGuiCol_ResizeGripActive] = ImVec4(0, 0, 0, 0);
 }
 
+void Theme::EndPreview()
+{
+	if (previewActive)
+	{
+		previewActive = false;
+		ApplyToImGui();
+	}
+
+	draftLoaded = false;
+	editorStatus.clear();
+}
+
+bool Theme::SaveTheme(const ThemeData& t)
+{
+	std::filesystem::path dir = Paths::ThemesDir();
+	std::error_code ec;
+	std::filesystem::create_directories(dir, ec);
+
+	std::filesystem::path targetPath = (!t.isBuiltIn && !t.filePath.empty())
+		? t.filePath
+		: (dir / (Slugify(t.name) + ".json"));
+
+	json j;
+	j["name"] = t.name;
+	j["ui"] = {
+		{ "windowBg",       ToHexColor(t.windowBg) },
+		{ "popupBg",        ToHexColor(t.popupBg) },
+		{ "titleBar",       ToHexColor(t.titleBar) },
+		{ "titleBarText",   ToHexColor(t.titleBarText) },
+		{ "text",           ToHexColor(t.text) },
+		{ "textMuted",      ToHexColor(t.textMuted) },
+		{ "textDeleted",    ToHexColor(t.textDeleted) },
+		{ "accent",         ToHexColor(t.accent) },
+		{ "accentHovered",  ToHexColor(t.accentHovered) },
+		{ "accentActive",   ToHexColor(t.accentActive) },
+		{ "surface",        ToHexColor(t.surface) },
+		{ "surfaceHovered", ToHexColor(t.surfaceHovered) },
+		{ "border",         ToHexColor(t.border) },
+		{ "closeHovered",   ToHexColor(t.closeHovered) },
+		{ "closeActive",    ToHexColor(t.closeActive) },
+		{ "hypeTrainBar",   ToHexColor(t.hypeTrainBar) }
+	};
+
+	j["cards"] = {
+		{ "mention",      CardToJson(t.mention) },
+		{ "highlighted",  CardToJson(t.highlighted) },
+		{ "firstChat",    CardToJson(t.firstChat) },
+		{ "raider",       CardToJson(t.raider) },
+		{ "returning",    CardToJson(t.returning) },
+		{ "follow",       CardToJson(t.follow) },
+		{ "sub",          CardToJson(t.sub) },
+		{ "gift",         CardToJson(t.gift) },
+		{ "bits",         CardToJson(t.bits) },
+		{ "raid",         CardToJson(t.raid) },
+		{ "redemption",   CardToJson(t.redemption) },
+		{ "shoutout",     CardToJson(t.shoutout) },
+		{ "hypeTrain",    CardToJson(t.hypeTrain) },
+		{ "earlyBird1st", CardToJson(t.earlyBird1st) },
+		{ "earlyBird2nd", CardToJson(t.earlyBird2nd) },
+		{ "earlyBird3rd", CardToJson(t.earlyBird3rd) }
+	};
+
+	std::ofstream out(targetPath, std::ios::trunc);
+	if (!out.is_open()) { return false; }
+	out << j.dump(2);
+	out.close();
+
+	previewActive = false;
+	ReloadThemes();
+	SetActive(t.name);
+	Config::data.themeName = t.name;
+	Config::Save();
+	SyncDraftFromActive();
+	return true;
+}
+
+bool Theme::DeleteTheme(const std::string& themeName)
+{
+	auto it = std::find_if(themes.begin(), themes.end(),
+		[&](const ThemeData& t) { return t.name == themeName; });
+	if (it == themes.end() || it->isBuiltIn || it->filePath.empty()) { return false; }
+
+	std::error_code ec;
+	std::filesystem::remove(it->filePath, ec);
+	if (ec) { return false; }
+
+	previewActive = false;
+	ReloadThemes();
+	if (!SetActive(Config::data.themeName))
+	{
+		activeIndex = 0;
+		ApplyToImGui();
+	}
+	Config::data.themeName = themes[activeIndex].name;
+	Config::Save();
+	SyncDraftFromActive();
+	return true;
+}
+
 const ThemeData& Theme::Current()
 {
-	return themes[activeIndex];
+	return previewActive ? draftTheme : themes[activeIndex];
 }
 
 const CardColors* Theme::GetCardColors(ChatCardType type)
@@ -278,4 +514,89 @@ const CardColors* Theme::GetCardColors(ChatCardType type)
 const std::vector<ThemeData>& Theme::GetAll()
 {
 	return themes;
+}
+
+std::string Theme::Slugify(std::string_view name)
+{
+	std::string slug;
+	slug.reserve(name.size());
+	bool lastUnderscore = false;
+
+	for (unsigned char c : name)
+	{
+		if (std::isalnum(c))
+		{
+			slug.push_back(static_cast<char>(std::tolower(c)));
+			lastUnderscore = false;
+		}
+		else if (!slug.empty() && !lastUnderscore)
+		{
+			slug.push_back('_');
+			lastUnderscore = true;
+		}
+	}
+
+	while (!slug.empty() && slug.back() == '_') { slug.pop_back(); }
+	return slug.empty() ? "custom_theme" : slug;
+}
+
+void Theme::SyncDraftFromActive()
+{
+	draftTheme = Theme::Current();
+	snprintf(nameBuf, sizeof(nameBuf), "%s", draftTheme.name.c_str());
+	draftLoaded = true;
+	previewActive = false;
+}
+
+json Theme::CardToJson(const CardColors& c)
+{
+	return {
+		{ "header", ToHexColor(c.header) },
+		{ "background", ToHexColor(c.background) },
+		{ "accent", ToHexColor(c.accent) }
+	};
+}
+
+ImVec4 Theme::ParseHexColor(std::string_view hex, const ImVec4& fallback)
+{
+	if (hex.empty() || hex[0] != '#') { return fallback; }
+	hex.remove_prefix(1);
+	if (hex.size() != 6 && hex.size() != 8) { return fallback; }
+
+	auto parseByte = [&](size_t offset) -> float {
+		unsigned int val = 0;
+		std::from_chars(hex.data() + offset, hex.data() + offset + 2, val, 16);
+		return static_cast<float>(val) / 255.0f;
+	};
+
+	float r = parseByte(0);
+	float g = parseByte(2);
+	float b = parseByte(4);
+	float a = (hex.size() == 8) ? parseByte(6) : 1.0f;
+	return ImVec4(r, g, b, a);
+}
+
+std::string Theme::ToHexColor(const ImVec4& c)
+{
+	auto byte = [](float v) { return static_cast<unsigned int>(std::clamp(v, 0.0f, 1.0f) * 255.0f + 0.5f); };
+	char buf[16];
+	snprintf(buf, sizeof(buf), "#%02X%02X%02X%02X", byte(c.x), byte(c.y), byte(c.z), byte(c.w));
+	return std::string(buf);
+}
+
+void Theme::ReadColor(const json& j, const char* key, ImVec4& dst)
+{
+	if (j.contains(key) && j[key].is_string())
+	{
+		dst = ParseHexColor(j[key].get<std::string>(), dst);
+	}
+}
+
+void Theme::ReadCard(const json& j, const char* key, CardColors& dst)
+{
+	if (!j.contains(key) || !j[key].is_object()) { return; }
+	const json& obj = j[key];
+	ReadColor(obj, "header", dst.header);
+	ReadColor(obj, "background", dst.background);
+	ReadColor(obj, "accent", dst.accent);
 }

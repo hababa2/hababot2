@@ -1132,6 +1132,13 @@ void TwitchBot::RenderSettingsWindow()
 				ImGui::EndTabItem();
 			}
 
+			if (ImGui::BeginTabItem("Theme Editor"))
+			{
+				ImGui::Spacing();
+				Theme::RenderEditor();
+				ImGui::EndTabItem();
+			}
+
 			ImGui::EndTabBar();
 		}
 
@@ -1139,6 +1146,11 @@ void TwitchBot::RenderSettingsWindow()
 	}
 
 	ImGui::PopFont();
+
+	if (!showSettings)
+	{
+		Theme::EndPreview();
+	}
 }
 
 void TwitchBot::DrawUsername(const ChatMessage& msg)

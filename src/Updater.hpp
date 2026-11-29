@@ -6,7 +6,7 @@
 #include <string>
 #include <filesystem>
 
-constexpr const char* APP_VERSION = "1.0.0";
+constexpr const char* APP_VERSION = "1.1.0";
 
 enum class UpdateState
 {

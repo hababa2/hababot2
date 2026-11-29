@@ -2,7 +2,7 @@
 #include "Window.hpp"
 #include "json.hpp"
 
-#include <cpr/cpr.h>
+#include "cpr/cpr.h"
 
 #include <fstream>
 #include <sstream>

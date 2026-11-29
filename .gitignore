@@ -11,7 +11,6 @@
 *.sln.docstates
 *.env
 *.evb
-*.json
 *.ini
 *.html
 
@@ -245,6 +244,8 @@ PublishScripts/
 # NuGet v3's project.json files produces more ignorable files
 *.nuget.props
 *.nuget.targets
+
+vcpkg_installed/
 
 # Microsoft Azure Build Output
 csx/

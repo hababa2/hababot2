@@ -1,0 +1,8 @@
+{
+  "dependencies": [
+    "cpr",
+    "boost-beast",
+    "boost-asio",
+    "openssl"
+  ]
+}

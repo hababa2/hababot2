@@ -5,6 +5,7 @@
 #include "Window.hpp"
 #include "Config.hpp"
 #include "Theme.hpp"
+#include "Paths.hpp"
 
 #include "imgui.h"
 
@@ -95,7 +96,7 @@ void SongQueue::RenderSongQueue()
 {
 	const ThemeData& t = Theme::Current();
 
-	ImGui::BeginChild("SongQueue", ImVec2(0, 0), ImGuiChildFlags_FrameStyle, ImGuiWindowFlags_NoScrollbar);
+	ImGui::BeginChild("SongQueue", ImVec2(0, 0), ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar);
 
 	ImGui::PushFont(TwitchBot::boldFont);
 	ImGui::PushStyleColor(ImGuiCol_Text, t.accent);
@@ -216,7 +217,7 @@ void SongQueue::RenderSongQueue()
 				if (ImGui::Button("\xE2\x86\x97##PopOutQueue", ImVec2(popBtnSize, popBtnSize)))
 				{
 					Config::data.window.detachQueueWindow = true;
-					Config::Save("config.json");
+					Config::Save();
 				}
 				if (ImGui::IsItemHovered())
 				{
@@ -539,7 +540,51 @@ ID3D11ShaderResourceView* SongQueue::CreateSrvFromFile(ID3D11Device* device, ID3
 	return srv;
 }
 
-void SongQueue::LoadDefaultAlbumArt(const std::filesystem::path& filepath)
+ID3D11ShaderResourceView* SongQueue::CreateSrvFromMemory(ID3D11Device* device, ID3D11DeviceContext* context, const void* data, int size)
+{
+	if (!device || !context) { return nullptr; }
+
+	int width = 0, height = 0, channels = 0;
+	unsigned char* pixels = stbi_load_from_memory((unsigned char*)data, size, &width, &height, &channels, 4);
+
+	if (!pixels) { return nullptr; }
+
+	D3D11_TEXTURE2D_DESC desc{};
+	desc.Width = static_cast<UINT>(width);
+	desc.Height = static_cast<UINT>(height);
+	desc.MipLevels = 0;
+	desc.ArraySize = 1;
+	desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+	desc.SampleDesc.Count = 1;
+	desc.Usage = D3D11_USAGE_DEFAULT;
+	desc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
+	desc.MiscFlags = D3D11_RESOURCE_MISC_GENERATE_MIPS;
+
+	ID3D11Texture2D* tex = nullptr;
+	ID3D11ShaderResourceView* srv = nullptr;
+
+	if (SUCCEEDED(device->CreateTexture2D(&desc, nullptr, &tex)) && tex)
+	{
+		context->UpdateSubresource(tex, 0, nullptr, pixels, static_cast<UINT>(width * 4), 0);
+
+		D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc{};
+		srvDesc.Format = desc.Format;
+		srvDesc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+		srvDesc.Texture2D.MostDetailedMip = 0;
+		srvDesc.Texture2D.MipLevels = static_cast<UINT>(-1);
+
+		if (SUCCEEDED(device->CreateShaderResourceView(tex, &srvDesc, &srv)) && srv)
+		{
+			context->GenerateMips(srv);
+		}
+		tex->Release();
+	}
+
+	stbi_image_free(pixels);
+	return srv;
+}
+
+void SongQueue::LoadDefaultAlbumArt()
 {
 	if (defaultAlbumArt)
 	{
@@ -548,9 +593,19 @@ void SongQueue::LoadDefaultAlbumArt(const std::filesystem::path& filepath)
 	}
 
 	std::error_code ec;
-	if (std::filesystem::exists(filepath, ec))
+	std::filesystem::path customArt = Paths::DataDir() / L"custom_default_album.img";
+	if (std::filesystem::exists(customArt, ec))
 	{
-		defaultAlbumArt = CreateSrvFromFile(Window::GetDevice(), Window::GetContext(), filepath);
+		defaultAlbumArt = CreateSrvFromFile(Window::GetDevice(), Window::GetContext(), customArt);
+		if (defaultAlbumArt) { return; }
+	}
+	else
+	{
+		EmbeddedResource embedded = Paths::LoadEmbeddedResource(IDR_DEFAULT_ALBUM);
+		if (embedded.data && embedded.size > 0)
+		{
+			defaultAlbumArt = CreateSrvFromMemory(Window::GetDevice(), Window::GetContext(), embedded.data, embedded.size);
+		}
 	}
 }
 

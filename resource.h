@@ -2,7 +2,12 @@
 // Microsoft Visual C++ generated include file.
 // Used by hababot2.rc
 //
-#define IDI_ICON1                       103
+#define IDI_ICON			101
+#define IDR_FONT_REGULAR	102
+#define IDR_FONT_BOLD		103
+#define IDR_FONT_ITALIC		104
+#define IDR_CACERT_PEM		105
+#define IDR_DEFAULT_ALBUM	106
 
 // Next default values for new objects
 // 

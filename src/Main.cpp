@@ -4,6 +4,8 @@
 #include "SongQueue.hpp"
 #include "SongLibrary.hpp"
 #include "Config.hpp"
+#include "Paths.hpp"
+#include "Updater.hpp"
 
 #include <boost/asio.hpp>
 
@@ -14,6 +16,8 @@ namespace asio = boost::asio;
 
 int main()
 {
+	Updater::CleanupOldBinary();
+	Paths::Initialize();
 	TwitchBot::showOnboarding = !Config::Load();
 
 	if (!Window::Initialize()) { return 1; }

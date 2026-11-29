@@ -2,7 +2,9 @@
 
 #include <thread>
 #include <mutex>
+#include <optional>
 #include <functional>
+#include <filesystem>
 #include <condition_variable>
 
 struct HINSTANCE__;
@@ -35,6 +37,7 @@ public:
 
 	static std::string OpenFileBrowser();
 	static std::string OpenFolderBrowser();
+	static std::optional<std::filesystem::path> PickImageFile();
 
 	static ID3D11Device* GetDevice();
 	static ID3D11DeviceContext* GetContext();

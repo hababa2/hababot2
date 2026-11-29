@@ -2,6 +2,7 @@
 
 #include "Window.hpp"
 #include "SongLibrary.hpp"
+#include "Paths.hpp"
 
 #include "json.hpp"
 
@@ -14,8 +15,10 @@ ConfigSettings Config::data{};
 
 std::mutex Config::mtx;
 
-bool Config::Load(const std::string& filepath)
+bool Config::Load()
 {
+	static const std::filesystem::path filepath = Paths::ConfigFile();
+
 	bool fileExisted = false;
 
 	{
@@ -82,6 +85,7 @@ bool Config::Load(const std::string& filepath)
 					data.window.hasSavedPlacement = true;
 
 					data.window.queuePanelWidth = w.value("queuePanelWidth", data.window.queuePanelWidth);
+					data.window.backgroundOpacity = std::clamp(w.value("backgroundOpacity", 0.80f), 0.0f, 1.0f);
 					data.window.detachQueueWindow = w.value("detachQueueWindow", data.window.detachQueueWindow);
 
 					if (w.contains("queueWinX") && w.contains("queueWinY") &&
@@ -91,6 +95,7 @@ bool Config::Load(const std::string& filepath)
 						data.window.queueWinY = w.value("queueWinY", data.window.queueWinY);
 						data.window.queueWinW = std::max(220, w.value("queueWinW", data.window.queueWinW));
 						data.window.queueWinH = std::max(200, w.value("queueWinH", data.window.queueWinH));
+						data.window.queueAlwaysOnTop = w.value("queueAlwaysOnTop", data.window.alwaysOnTop);
 						data.window.hasSavedQueueBounds = true;
 					}
 				}
@@ -147,8 +152,10 @@ bool Config::Load(const std::string& filepath)
 	return fileExisted && data.setupComplete;
 }
 
-void Config::Save(const std::string& filepath)
+void Config::Save()
 {
+	static const std::filesystem::path filepath = Paths::ConfigFile();
+
 	std::lock_guard<std::mutex> lock(mtx);
 
 	nlohmann::json j;
@@ -175,7 +182,8 @@ void Config::Save(const std::string& filepath)
 			{ "showCmd", data.window.showCmd },
 			{ "alwaysOnTop", data.window.alwaysOnTop },
 			{ "queuePanelWidth", data.window.queuePanelWidth },
-			{ "detachQueueWindow", data.window.detachQueueWindow }
+			{ "detachQueueWindow", data.window.detachQueueWindow },
+			{ "backgroundOpacity", data.window.backgroundOpacity }
 		};
 
 		if (data.window.hasSavedQueueBounds)
@@ -184,6 +192,7 @@ void Config::Save(const std::string& filepath)
 			j["window"]["queueWinY"] = data.window.queueWinY;
 			j["window"]["queueWinW"] = data.window.queueWinW;
 			j["window"]["queueWinH"] = data.window.queueWinH;
+			j["window"]["queueAlwaysOnTop"] = data.window.queueAlwaysOnTop;
 		}
 	}
 

@@ -1,4 +1,8 @@
 #include "Theme.hpp"
+
+#include "Config.hpp"
+#include "Paths.hpp"
+
 #include "json.hpp"
 
 #include <filesystem>
@@ -108,10 +112,12 @@ void Theme::RegisterBuiltInThemes()
 
 void Theme::LoadCustomThemesFromDisk()
 {
-	std::error_code ec;
-	if (!std::filesystem::exists("themes", ec)) { return; }
+	static const std::filesystem::path themesDir = Paths::ThemesDir();
 
-	for (const auto& entry : std::filesystem::directory_iterator("themes", ec))
+	std::error_code ec;
+	if (!std::filesystem::exists(themesDir, ec)) { return; }
+
+	for (const auto& entry : std::filesystem::directory_iterator(themesDir, ec))
 	{
 		if (!entry.is_regular_file() || entry.path().extension() != ".json") { continue; }
 
@@ -204,6 +210,7 @@ void Theme::ApplyToImGui()
 	colors[ImGuiCol_Text] = t.text;
 	colors[ImGuiCol_TextDisabled] = t.textMuted;
 	colors[ImGuiCol_WindowBg] = t.windowBg;
+	colors[ImGuiCol_WindowBg].w = std::clamp(Config::data.window.backgroundOpacity, 0.0f, 1.0f);
 	colors[ImGuiCol_ChildBg] = ImVec4(0, 0, 0, 0);
 	colors[ImGuiCol_PopupBg] = t.popupBg;
 	colors[ImGuiCol_Border] = t.border;
@@ -233,6 +240,9 @@ void Theme::ApplyToImGui()
 	colors[ImGuiCol_ScrollbarGrab] = t.surface;
 	colors[ImGuiCol_ScrollbarGrabHovered] = t.surfaceHovered;
 	colors[ImGuiCol_ScrollbarGrabActive] = t.accent;
+	colors[ImGuiCol_ResizeGrip] = ImVec4(0, 0, 0, 0);
+	colors[ImGuiCol_ResizeGripHovered] = ImVec4(0, 0, 0, 0);
+	colors[ImGuiCol_ResizeGripActive] = ImVec4(0, 0, 0, 0);
 }
 
 const ThemeData& Theme::Current()

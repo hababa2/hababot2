@@ -1,6 +1,7 @@
 #include "SongLibrary.hpp"
 
 #include "TwitchBot.hpp"
+#include "Paths.hpp"
 
 #include <fstream>
 #include <thread>
@@ -25,8 +26,10 @@ void SongLibrary::Initialize()
 	StartWatcher();
 }
 
-void SongLibrary::LoadCache(const fs::path& cachePath)
+void SongLibrary::LoadCache()
 {
+	static const fs::path cachePath = Paths::SongsCacheFile();
+
 	std::lock_guard<std::mutex> lock(mtx);
 	if (fs::exists(cachePath))
 	{
@@ -369,8 +372,10 @@ int64_t SongLibrary::FindSongLengthMs(std::string_view query)
 	return bestLength;
 }
 
-void SongLibrary::ScanAsync(const fs::path& cachePath)
+void SongLibrary::ScanAsync()
 {
+	static const fs::path cachePath = Paths::SongsCacheFile();
+
 	bool expected = false;
 	if (!isScanning.compare_exchange_strong(expected, true)) { return; }
 
@@ -379,7 +384,7 @@ void SongLibrary::ScanAsync(const fs::path& cachePath)
 		RebuildPayloadLocked();
 	}
 
-	std::thread([cachePath]() {
+	std::thread([]() {
 		std::vector<ScannedSong> scanned;
 
 		try
@@ -592,7 +597,7 @@ void SongLibrary::ScanAsync(const fs::path& cachePath)
 		}
 		catch (const std::exception& e)
 		{
-			std::ofstream log("hababot2_crash.log", std::ios::app);
+			std::ofstream log(Paths::ErrorLogFile(), std::ios::app);
 			log << "[Crash] " << e.what() << "\n";
 			isScanning.store(false);
 		}

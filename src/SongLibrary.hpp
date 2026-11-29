@@ -39,8 +39,8 @@ class SongLibrary
 public:
 	static void Initialize();
 
-	static void LoadCache(const fs::path& cachePath = "songs.json");
-	static void ScanAsync(const fs::path& cachePath = "songs.json");
+	static void LoadCache();
+	static void ScanAsync();
 	static std::filesystem::path FindSongFolder(std::string_view currentSongRaw);
 	static std::string StripParentheticals(std::string_view input);
 	static std::vector<std::string> TokenizeWords(std::string_view input);

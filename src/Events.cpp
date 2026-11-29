@@ -4,6 +4,7 @@
 #include "TwitchBot.hpp"
 #include "Config.hpp"
 #include "Theme.hpp"
+#include "Paths.hpp"
 
 #include <cpr/cpr.h>
 
@@ -127,7 +128,8 @@ awaitable<void> Events::Run()
 	eventExecutor = executor;
 
 	asio::ssl::context ctx(asio::ssl::context::tlsv12_client);
-	ctx.load_verify_file("cacert.pem");
+	EmbeddedResource cert = Paths::LoadEmbeddedResource(IDR_CACERT_PEM);
+	ctx.add_certificate_authority(asio::buffer(cert.data, cert.size));
 	ctx.set_verify_mode(asio::ssl::verify_peer);
 
 	asio::ip::tcp::resolver resolver(executor);

@@ -39,7 +39,8 @@ public:
 	static bool DoesSongMatchRequest(std::string_view currentSongRaw, std::string_view requestQuery);
 
 	static ID3D11ShaderResourceView* CreateSrvFromFile(ID3D11Device* device, ID3D11DeviceContext* context, const std::filesystem::path& filepath);
-	static void LoadDefaultAlbumArt(const std::filesystem::path& filepath);
+	static ID3D11ShaderResourceView* CreateSrvFromMemory(ID3D11Device* device, ID3D11DeviceContext* context, const void* data, int size);
+	static void LoadDefaultAlbumArt();
 	static void UpdateAlbumArt(std::string_view currentSongRaw);
 	static void ClearAlbumArt();
 

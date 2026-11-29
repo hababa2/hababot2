@@ -65,7 +65,9 @@
     <Link>
       <SubSystem>Console</SubSystem>
       <GenerateDebugInformation>true</GenerateDebugInformation>
-      <AdditionalLibraryDirectories>$(SolutionDir)boost/libs</AdditionalLibraryDirectories>
+      <AdditionalLibraryDirectories>
+      </AdditionalLibraryDirectories>
+      <AdditionalDependencies>%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
     <Manifest>
       <EnableSegmentHeap>true</EnableSegmentHeap>
@@ -90,8 +92,10 @@
     <Link>
       <SubSystem>Windows</SubSystem>
       <GenerateDebugInformation>true</GenerateDebugInformation>
-      <AdditionalLibraryDirectories>$(SolutionDir)boost/libs</AdditionalLibraryDirectories>
+      <AdditionalLibraryDirectories>
+      </AdditionalLibraryDirectories>
       <EntryPointSymbol>mainCRTStartup</EntryPointSymbol>
+      <AdditionalDependencies>%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
     <Manifest>
       <EnableSegmentHeap>true</EnableSegmentHeap>
@@ -105,6 +109,7 @@
     <ClCompile Include="imgui\imgui_draw.cpp" />
     <ClCompile Include="imgui\imgui_tables.cpp" />
     <ClCompile Include="imgui\imgui_widgets.cpp" />
+    <ClCompile Include="src\Paths.cpp" />
     <ClCompile Include="src\Theme.cpp" />
     <ClCompile Include="src\Badges.cpp" />
     <ClCompile Include="src\Commands.cpp" />
@@ -117,6 +122,7 @@
     <ClCompile Include="src\SongLibrary.cpp" />
     <ClCompile Include="src\SongQueue.cpp" />
     <ClCompile Include="src\TwitchBot.cpp" />
+    <ClCompile Include="src\Updater.cpp" />
     <ClCompile Include="src\Window.cpp" />
   </ItemGroup>
   <ItemGroup>
@@ -194,11 +200,13 @@
     <ClInclude Include="src\Events.hpp" />
     <ClInclude Include="src\json.hpp" />
     <ClInclude Include="src\OAuth.hpp" />
+    <ClInclude Include="src\Paths.hpp" />
     <ClInclude Include="src\Queue.hpp" />
     <ClInclude Include="src\SongLibrary.hpp" />
     <ClInclude Include="src\SongQueue.hpp" />
     <ClInclude Include="src\Theme.hpp" />
     <ClInclude Include="src\TwitchBot.hpp" />
+    <ClInclude Include="src\Updater.hpp" />
     <ClInclude Include="src\Window.hpp" />
     <ClInclude Include="stb_image.h" />
   </ItemGroup>

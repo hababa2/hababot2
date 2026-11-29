@@ -72,6 +72,7 @@ IDXGISwapChain* Window::pSwapChain;
 ID3D11RenderTargetView* Window::mainRenderTargetView;
 
 constexpr UINT_PTR ResizeTimerId = 1;
+constexpr LPCWSTR ClassName = L"Hababot2";
 
 bool Window::Initialize()
 {
@@ -103,17 +104,17 @@ bool Window::Initialize()
 	wc.style = CS_OWNDC | CS_HREDRAW | CS_VREDRAW;
 	wc.lpfnWndProc = WindowsMessageProc;
 	wc.hInstance = instance;
-	wc.hIcon = LoadIcon(instance, MAKEINTRESOURCE(IDI_ICON1));
+	wc.hIcon = LoadIcon(instance, MAKEINTRESOURCE(IDI_ICON));
 	wc.hCursor = nullptr;
 	wc.hbrBackground = nullptr;
-	wc.lpszMenuName = L"Hababot2";
-	wc.lpszClassName = L"Hababot2";
-	wc.hIconSm = LoadIconW(instance, MAKEINTRESOURCE(IDI_ICON1));
+	wc.lpszMenuName = ClassName;
+	wc.lpszClassName = ClassName;
+	wc.hIconSm = LoadIconW(instance, MAKEINTRESOURCE(IDI_ICON));
 
 	RegisterClassExW(&wc);
 
 	DWORD exStyle = WS_EX_APPWINDOW | (Config::data.window.alwaysOnTop ? WS_EX_TOPMOST : 0);
-	hWnd = CreateWindowExW(exStyle, L"Hababot2", L"Hababot2", style,
+	hWnd = CreateWindowExW(exStyle, ClassName, ClassName, style,
 		100, 100, 600, 600, nullptr, nullptr, instance, nullptr);
 
 	if (!hWnd)
@@ -124,6 +125,9 @@ bool Window::Initialize()
 
 	MARGINS margins = { -1, -1, -1, -1 };
 	DwmExtendFrameIntoClientArea(hWnd, &margins);
+
+	COLORREF borderColor = DWMWA_COLOR_NONE;
+	DwmSetWindowAttribute(hWnd, DWMWA_BORDER_COLOR, &borderColor, sizeof(borderColor));
 
 	if (!LoadWindowPlacement())
 	{
@@ -161,7 +165,7 @@ void Window::Shutdown()
 		hWnd = nullptr;
 	}
 
-	UnregisterClassW(L"Hababot2", instance);
+	UnregisterClassW(ClassName, instance);
 }
 
 bool Window::Update()
@@ -399,6 +403,25 @@ std::string Window::OpenFolderBrowser()
 	return result;
 }
 
+std::optional<std::filesystem::path> Window::PickImageFile()
+{
+	wchar_t fileBuf[MAX_PATH]{};
+
+	OPENFILENAMEW ofn{};
+	ofn.lStructSize = sizeof(ofn);
+	ofn.hwndOwner = hWnd;
+	ofn.lpstrFilter = L"Image Files (*.png;*.jpg;*.jpeg)\0*.png;*.jpg;*.jpeg\0All Files (*.*)\0*.*\0";
+	ofn.lpstrFile = fileBuf;
+	ofn.nMaxFile = MAX_PATH;
+	ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+
+	if (GetOpenFileNameW(&ofn))
+	{
+		return std::filesystem::path(fileBuf);
+	}
+	return std::nullopt;
+}
+
 ID3D11Device* Window::GetDevice()
 {
 	return pd3dDevice;
@@ -528,7 +551,7 @@ LRESULT __stdcall Window::WindowsMessageProc(HWND hWnd, UINT msg, WPARAM wParam,
 		ScreenToClient(hWnd, &clientPt);
 
 		constexpr int titleBarHeight = 32;
-		constexpr int titleBarButtonsWidth = 120;
+		constexpr int titleBarButtonsWidth = 160;
 
 		if (clientPt.y >= 0 && clientPt.y < titleBarHeight)
 		{
@@ -644,7 +667,7 @@ namespace
 
 			constexpr int border = 8;
 			constexpr int titleBarHeight = 32;
-			constexpr int headerBtnsWidth = 80;
+			constexpr int headerBtnsWidth = 120;
 
 			if (pt.x < border && pt.y < border) { return HTTOPLEFT; }
 			if (pt.x > rc.right - border && pt.y < border) { return HTTOPRIGHT; }
@@ -669,25 +692,33 @@ namespace
 void Window::EnableNativeTitleBarDrag(void* platformHandle)
 {
 	HWND targetHwnd = static_cast<HWND>(platformHandle);
-	if (!targetHwnd || targetHwnd == hWnd || targetHwnd == hookedQueueHwnd)
-	{
-		return;
-	}
+	if (!targetHwnd || targetHwnd == hWnd || targetHwnd == hookedQueueHwnd) { return; }
 
-	if (hookedQueueHwnd && origQueueWndProc && IsWindow(hookedQueueHwnd))
+	if (GetPropW(targetHwnd, L"HababotQueueInit") == nullptr)
 	{
-		SetWindowLongPtrW(hookedQueueHwnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(origQueueWndProc));
-	}
+		SetPropW(targetHwnd, L"HababotQueueInit", reinterpret_cast<HANDLE>(1));
 
-	LONG_PTR winStyle = GetWindowLongPtrW(targetHwnd, GWL_STYLE);
-	if ((winStyle & WS_MINIMIZEBOX) == 0)
-	{
-		SetWindowLongPtrW(targetHwnd, GWL_STYLE, winStyle | WS_MINIMIZEBOX);
-	}
+		if (hookedQueueHwnd && origQueueWndProc && IsWindow(hookedQueueHwnd))
+		{
+			SetWindowLongPtrW(hookedQueueHwnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(origQueueWndProc));
+		}
 
-	origQueueWndProc = reinterpret_cast<WNDPROC>(
-		SetWindowLongPtrW(targetHwnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(QueueViewportWndProc)));
-	hookedQueueHwnd = targetHwnd;
+		LONG_PTR winStyle = GetWindowLongPtrW(targetHwnd, GWL_STYLE);
+		if ((winStyle & WS_MINIMIZEBOX) == 0)
+		{
+			SetWindowLongPtrW(targetHwnd, GWL_STYLE, winStyle | WS_MINIMIZEBOX);
+		}
+
+		origQueueWndProc = reinterpret_cast<WNDPROC>(
+			SetWindowLongPtrW(targetHwnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(QueueViewportWndProc)));
+		hookedQueueHwnd = targetHwnd;
+
+		MARGINS margins = { -1, -1, -1, -1 };
+		DwmExtendFrameIntoClientArea(targetHwnd, &margins);
+
+		SetWindowPos(targetHwnd, nullptr, 0, 0, 0, 0,
+			SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+	}
 }
 
 void Window::MinimizeWindow(void* platformHandle)

@@ -83,7 +83,7 @@ public:
 	static const CardColors* GetCardColors(ChatCardType type);
 	static const std::vector<ThemeData>& GetAll();
 
-	static bool SaveThemeToFile(const ThemeData& theme, const std::string& path);
+	static bool SaveTheme(const ThemeData& theme);
 
 private:
 	static std::vector<ThemeData> themes;

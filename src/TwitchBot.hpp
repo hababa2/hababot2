@@ -180,13 +180,14 @@ private:
 	static asio::awaitable<void> RelayWriteLoop();
 	static void SendToRelay(const std::string& msg);
 
-	static ImFont* LoadFontWithFallbacks(ImGuiIO& io, const char* primaryPath, float sizePx);
+	static ImFont* LoadFontWithFallbacks(ImGuiIO& io, int resourceId, float sizePx);
 
 	static void RenderChat();
 	static void RenderQueueWindow();
 	static void RenderSettingsWindow();
 	static void DrawUsername(const ChatMessage& msg);
 	static void DrawMessage(const ChatMessage& msg);
+	static void DrawPinIcon(ImDrawList* drawList, ImVec2 pMin, ImVec2 pMax, bool pinned, ImVec4 baseCol);
 
 	static void FetchCheermotes();
 	static void SyncEarlyBirdCount();

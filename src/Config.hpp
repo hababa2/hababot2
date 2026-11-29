@@ -18,12 +18,14 @@ struct WindowConfig
 	bool hasSavedPlacement = false;
 
 	float queuePanelWidth = 340.0f;
+	float backgroundOpacity = 0.80f;
 	bool detachQueueWindow = false;
 
 	int queueWinX = 100;
 	int queueWinY = 100;
 	int queueWinW = 380;
 	int queueWinH = 600;
+	bool queueAlwaysOnTop = true;
 	bool hasSavedQueueBounds = false;
 };
 
@@ -72,8 +74,8 @@ struct ConfigSettings
 class Config
 {
 public:
-	static bool Load(const std::string& filepath = "config.json");
-	static void Save(const std::string& filepath = "config.json");
+	static bool Load();
+	static void Save();
 	static void SetDefaults();
 
 	static ConfigSettings data;

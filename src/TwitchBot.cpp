@@ -10,6 +10,8 @@
 #include "Commands.hpp"
 #include "Window.hpp"
 #include "Theme.hpp"
+#include "Paths.hpp"
+#include "Updater.hpp"
 #include "Debug.hpp"
 
 #include "json.hpp"
@@ -60,7 +62,7 @@ void TwitchBot::Initialize(asio::io_context& ioc_, asio::ssl::context& ctx_)
 
 	LoadFonts();
 	SongLibrary::Initialize();
-	SongQueue::LoadDefaultAlbumArt("default_album.png");
+	SongQueue::LoadDefaultAlbumArt();
 	SongQueue::LoadFromConfig();
 
 	Commands::RegisterCommands();
@@ -70,10 +72,10 @@ void TwitchBot::LoadFonts()
 {
 	ImGuiIO& io = ImGui::GetIO();
 
-	font = LoadFontWithFallbacks(io, "Roobert.otf", 22.0f);
-	boldFont = LoadFontWithFallbacks(io, "RoobertBold.otf", 22.0f);
-	italicFont = LoadFontWithFallbacks(io, "RoobertItalic.otf", 22.0f);
-	headerFont = LoadFontWithFallbacks(io, "RoobertBold.otf", 18.0f);
+	font = LoadFontWithFallbacks(io, IDR_FONT_REGULAR, 22.0f);
+	boldFont = LoadFontWithFallbacks(io, IDR_FONT_BOLD, 22.0f);
+	italicFont = LoadFontWithFallbacks(io, IDR_FONT_ITALIC, 22.0f);
+	headerFont = LoadFontWithFallbacks(io, IDR_FONT_BOLD, 18.0f);
 
 	if (font)
 	{
@@ -86,6 +88,8 @@ void TwitchBot::LoadFonts()
 
 asio::awaitable<void> TwitchBot::ConnectToRelay()
 {
+	static const std::filesystem::path errorLog = Paths::ErrorLogFile();
+
 	asio::ssl::context ctx(asio::ssl::context::tlsv12_client);
 	ctx.set_default_verify_paths();
 
@@ -228,7 +232,7 @@ asio::awaitable<void> TwitchBot::ConnectToRelay()
 				}
 				catch (const std::exception& e)
 				{
-					std::ofstream errLog("hababot2_error.log", std::ios::app);
+					std::ofstream errLog(errorLog, std::ios::app);
 					errLog << "[WS Handler Error] " << e.what() << "\n";
 				}
 			}
@@ -238,7 +242,7 @@ asio::awaitable<void> TwitchBot::ConnectToRelay()
 			relayConnected = false;
 			while (!relayWriteQueue.empty()) { relayWriteQueue.pop(); }
 
-			std::ofstream errLog("hababot2_error.log", std::ios::app);
+			std::ofstream errLog(errorLog, std::ios::app);
 			errLog << "[Relay Dropped] " << e.what() << "\n";
 		}
 
@@ -281,7 +285,7 @@ asio::awaitable<void> TwitchBot::RelayWriteLoop()
 	}
 	catch (const std::exception& e)
 	{
-		std::ofstream errLog("hababot2_error.log", std::ios::app);
+		std::ofstream errLog(Paths::ErrorLogFile(), std::ios::app);
 		errLog << "[RelayWriteLoop Error] " << e.what() << "\n";
 
 		while (!relayWriteQueue.empty()) { relayWriteQueue.pop(); }
@@ -291,14 +295,19 @@ asio::awaitable<void> TwitchBot::RelayWriteLoop()
 	relayWriteInProgress = false;
 }
 
-ImFont* TwitchBot::LoadFontWithFallbacks(ImGuiIO& io, const char* primaryPath, float sizePx)
+ImFont* TwitchBot::LoadFontWithFallbacks(ImGuiIO& io, int resourceId, float sizePx)
 {
+	EmbeddedResource res = Paths::LoadEmbeddedResource(resourceId);
+	if (!res.data || res.size == 0) { return nullptr; }
+
 	ImFontConfig fontConfig;
 	fontConfig.OversampleH = 3;
 	fontConfig.OversampleV = 1;
+	fontConfig.FontDataOwnedByAtlas = false;
 
-	ImFont* font = io.Fonts->AddFontFromFileTTF(primaryPath, sizePx, &fontConfig);
-	if (!font) { return nullptr; }
+	ImFont* loaded = io.Fonts->AddFontFromMemoryTTF(
+		const_cast<void*>(res.data), static_cast<int>(res.size), sizePx, &fontConfig);
+	if (!loaded) { return nullptr; }
 
 	auto mergeIfExists = [&](const char* fallbackPath, float scale = 1.0f) {
 		std::error_code ec;
@@ -325,7 +334,7 @@ ImFont* TwitchBot::LoadFontWithFallbacks(ImGuiIO& io, const char* primaryPath, f
 
 	mergeIfExists("C:/Windows/Fonts/malgun.ttf");
 
-	return font;
+	return loaded;
 }
 
 awaitable<void> TwitchBot::Run()
@@ -500,6 +509,7 @@ void TwitchBot::Render()
 
 	ImGui::PushFont(boldFont);
 	ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8.0f, 8.0f));
+	ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
 
 	ImGui::Begin("Hababot2", nullptr, windowFlags);
 
@@ -530,7 +540,7 @@ void TwitchBot::Render()
 	ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 0.0f);
 	ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0.0f, 0.0f));
 
-	ImGui::SetCursorPos(ImVec2(winWidth - btnWidth * 3.0f, 0.0f));
+	ImGui::SetCursorPos(ImVec2(winWidth - btnWidth * 4.0f, 0.0f));
 	if (ImGui::Button("\xE2\x9A\x99##Settings", ImVec2(btnWidth, titleBarHeight)))
 	{
 		showSettings = true;
@@ -542,6 +552,37 @@ void TwitchBot::Render()
 		ImGui::PushFont(TwitchBot::headerFont);
 		ImGui::PushStyleColor(ImGuiCol_Text, t.text);
 		ImGui::SetTooltip("Settings");
+		ImGui::PopStyleColor();
+		ImGui::PopFont();
+	}
+
+	bool pinned = Config::data.window.alwaysOnTop;
+
+	ImGui::SetCursorPos(ImVec2(winWidth - btnWidth * 3.0f, 0.0f));
+	if (pinned)
+	{
+		ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(t.titleBarText.x, t.titleBarText.y, t.titleBarText.z, 0.14f));
+	}
+
+	if (ImGui::Button("##PinTop", ImVec2(btnWidth, titleBarHeight)))
+	{
+		Config::data.window.alwaysOnTop = !Config::data.window.alwaysOnTop;
+		Window::SetAlwaysOnTop(Config::data.window.alwaysOnTop);
+		Config::Save();
+	}
+
+	if (pinned)
+	{
+		ImGui::PopStyleColor();
+	}
+
+	DrawPinIcon(drawList, ImGui::GetItemRectMin(), ImGui::GetItemRectMax(), pinned, t.titleBarText);
+
+	if (ImGui::IsItemHovered())
+	{
+		ImGui::PushFont(TwitchBot::headerFont);
+		ImGui::PushStyleColor(ImGuiCol_Text, t.text);
+		ImGui::SetTooltip(pinned ? "Unpin (Always on Top: On)" : "Pin on Top (Always on Top: Off)");
 		ImGui::PopStyleColor();
 		ImGui::PopFont();
 	}
@@ -576,7 +617,7 @@ void TwitchBot::Render()
 		showOnboarding = false;
 	}
 
-	ImGui::PopStyleVar();
+	ImGui::PopStyleVar(2);
 	ImGui::PopFont();
 
 	RenderSettingsWindow();
@@ -748,7 +789,7 @@ void TwitchBot::RenderQueueWindow()
 	queueClass.ViewportFlagsOverrideSet = ImGuiViewportFlags_NoAutoMerge;
 	queueClass.ViewportFlagsOverrideClear = ImGuiViewportFlags_NoTaskBarIcon;
 
-	if (Config::data.window.alwaysOnTop) { queueClass.ViewportFlagsOverrideSet |= ImGuiViewportFlags_TopMost; }
+	if (Config::data.window.queueAlwaysOnTop) { queueClass.ViewportFlagsOverrideSet |= ImGuiViewportFlags_TopMost; }
 	else { queueClass.ViewportFlagsOverrideClear |= ImGuiViewportFlags_TopMost; }
 
 	ImGui::SetNextWindowClass(&queueClass);
@@ -776,7 +817,8 @@ void TwitchBot::RenderQueueWindow()
 	ImGui::PushFont(boldFont);
 	ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8.0f, 8.0f));
 
-	ImGuiWindowFlags queueWinFlags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoCollapse;
+	ImGuiWindowFlags queueWinFlags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoCollapse |
+		ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoBackground;
 
 	if (ImGui::Begin("Song Queue", nullptr, queueWinFlags))
 	{
@@ -787,9 +829,17 @@ void TwitchBot::RenderQueueWindow()
 		constexpr float btnWidth = 40.0f;
 
 		ImVec2 winPos = ImGui::GetWindowPos();
-		float winWidth = ImGui::GetWindowWidth();
+		ImVec2 winSize = ImGui::GetWindowSize();
+		float winWidth = winSize.x;
 
 		ImDrawList* drawList = ImGui::GetWindowDrawList();
+
+		drawList->AddRectFilled(
+			ImVec2(winPos.x, winPos.y + titleBarHeight),
+			ImVec2(winPos.x + winSize.x, winPos.y + winSize.y),
+			ImGui::GetColorU32(ImGuiCol_WindowBg)
+		);
+
 		drawList->AddRectFilled(
 			winPos,
 			ImVec2(winPos.x + winWidth, winPos.y + titleBarHeight),
@@ -808,6 +858,36 @@ void TwitchBot::RenderQueueWindow()
 		ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(1.0f, 1.0f, 1.0f, 0.20f));
 		ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 0.0f);
 		ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0.0f, 0.0f));
+
+		bool queuePinned = Config::data.window.queueAlwaysOnTop;
+
+		ImGui::SetCursorPos(ImVec2(winWidth - btnWidth * 3.0f, 0.0f));
+		if (queuePinned)
+		{
+			ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(t.titleBarText.x, t.titleBarText.y, t.titleBarText.z, 0.14f));
+		}
+
+		if (ImGui::Button("##PinQueueTop", ImVec2(btnWidth, titleBarHeight)))
+		{
+			Config::data.window.queueAlwaysOnTop = !Config::data.window.queueAlwaysOnTop;
+			Config::Save();
+		}
+
+		if (queuePinned)
+		{
+			ImGui::PopStyleColor();
+		}
+
+		DrawPinIcon(drawList, ImGui::GetItemRectMin(), ImGui::GetItemRectMax(), queuePinned, t.titleBarText);
+
+		if (ImGui::IsItemHovered())
+		{
+			ImGui::PushFont(TwitchBot::headerFont);
+			ImGui::PushStyleColor(ImGuiCol_Text, t.text);
+			ImGui::SetTooltip(queuePinned ? "Unpin Queue (Always on Top: On)" : "Pin Queue on Top (Always on Top: Off)");
+			ImGui::PopStyleColor();
+			ImGui::PopFont();
+		}
 
 		ImGui::SetCursorPos(ImVec2(winWidth - btnWidth * 2.0f, 0.0f));
 		if (ImGui::Button("\xE2\x88\x92##MinimizeQueue", ImVec2(btnWidth, titleBarHeight)))
@@ -877,6 +957,19 @@ void TwitchBot::RenderSettingsWindow()
 		{
 			if (ImGui::BeginTabItem("Queue & General"))
 			{
+				if (Updater::State() == UpdateState::Available)
+				{
+					std::string label = "Update v" + Updater::AvailableVersion();
+					if (ImGui::Button(label.c_str()))
+					{
+						Updater::DownloadAndApplyAsync();
+					}
+				}
+				else if (Updater::State() == UpdateState::Downloading)
+				{
+					ImGui::Text("Updating... %d%%", Updater::DownloadProgress());
+				}
+
 				ImGui::Spacing();
 				ImGui::PushFont(boldFont);
 				ImGui::TextUnformatted("Song Queue");
@@ -907,6 +1000,23 @@ void TwitchBot::RenderSettingsWindow()
 					Config::Save();
 				}
 
+				if (ImGui::Checkbox("Queue Always on Top", &Config::data.window.queueAlwaysOnTop))
+				{
+					Config::Save();
+				}
+
+				float opacityPct = Config::data.window.backgroundOpacity * 100.0f;
+				ImGui::SetNextItemWidth(220.0f);
+				if (ImGui::SliderFloat("Background Opacity", &opacityPct, 0.0f, 100.0f, "%.0f%%"))
+				{
+					Config::data.window.backgroundOpacity = std::clamp(opacityPct / 100.0f, 0.0f, 1.0f);
+					ImGui::GetStyle().Colors[ImGuiCol_WindowBg].w = Config::data.window.backgroundOpacity;
+				}
+				if (ImGui::IsItemDeactivatedAfterEdit())
+				{
+					Config::Save();
+				}
+
 				ImGui::Spacing();
 				ImGui::PushFont(boldFont);
 				ImGui::TextUnformatted("Appearance");
@@ -927,7 +1037,7 @@ void TwitchBot::RenderSettingsWindow()
 						{
 							Theme::SetActive(t.name);
 							Config::data.themeName = t.name;
-							Config::Save("config.json");
+							Config::Save();
 						}
 						if (selected) { ImGui::SetItemDefaultFocus(); }
 					}
@@ -939,6 +1049,47 @@ void TwitchBot::RenderSettingsWindow()
 				{
 					Theme::ReloadThemes();
 				}
+
+				ImGui::Spacing();
+				ImGui::PushFont(boldFont);
+				ImGui::TextUnformatted("Default Album Art");
+				ImGui::PopFont();
+				ImGui::Separator();
+				ImGui::Spacing();
+
+				if (SongQueue::defaultAlbumArt)
+				{
+					ImGui::Image((void*)SongQueue::defaultAlbumArt, ImVec2(48.0f, 48.0f));
+					ImGui::SameLine();
+				}
+
+				ImGui::BeginGroup();
+				if (ImGui::Button("Choose Image..."))
+				{
+					if (auto picked = Window::PickImageFile())
+					{
+						std::error_code ec;
+						std::filesystem::path dst = Paths::DataDir() / L"custom_default_album.img";
+						std::filesystem::copy_file(*picked, dst, std::filesystem::copy_options::overwrite_existing, ec);
+						if (!ec)
+						{
+							SongQueue::LoadDefaultAlbumArt();
+						}
+					}
+				}
+
+				std::error_code ec;
+				bool hasCustomArt = std::filesystem::exists(Paths::DataDir() / L"custom_default_album.img", ec);
+				if (hasCustomArt)
+				{
+					ImGui::SameLine();
+					if (ImGui::Button("Reset Default"))
+					{
+						std::filesystem::remove(Paths::DataDir() / L"custom_default_album.img", ec);
+						SongQueue::LoadDefaultAlbumArt();
+					}
+				}
+				ImGui::EndGroup();
 
 				ImGui::EndTabItem();
 			}
@@ -1214,6 +1365,26 @@ void TwitchBot::DrawMessage(const ChatMessage& msg)
 	ImGui::PopFont();
 	ImGui::PopStyleVar();
 	ImGui::NewLine();
+}
+
+void TwitchBot::DrawPinIcon(ImDrawList* drawList, ImVec2 pMin, ImVec2 pMax, bool pinned, ImVec4 baseCol)
+{
+	float cx = (pMin.x + pMax.x) * 0.5f;
+	float cy = (pMin.y + pMax.y) * 0.5f;
+
+	float c = pinned ? 1.0f : 0.70710678f;
+	float s = pinned ? 0.0f : 0.70710678f;
+	auto rot = [&](float x, float y) -> ImVec2 {
+		return ImVec2(cx + x * c - y * s, cy + x * s + y * c);
+	};
+
+	if (!pinned) { baseCol.w *= 0.55f; }
+	ImU32 iconCol = ImGui::ColorConvertFloat4ToU32(baseCol);
+
+	drawList->AddLine(rot(-3.5f, -6.0f), rot(3.5f, -6.0f), iconCol, 1.8f);
+	drawList->AddQuadFilled(rot(-2.2f, -6.0f), rot(2.2f, -6.0f), rot(3.2f, 0.5f), rot(-3.2f, 0.5f), iconCol);
+	drawList->AddLine(rot(-5.0f, 0.5f), rot(5.0f, 0.5f), iconCol, 2.0f);
+	drawList->AddLine(rot(0.0f, 0.5f), rot(0.0f, 6.5f), iconCol, 1.6f);
 }
 
 void TwitchBot::SendMessage(const std::string& text)

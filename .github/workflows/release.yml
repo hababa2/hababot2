@@ -15,7 +15,6 @@ jobs:
 
     env:
       VCPKG_DEFAULT_TRIPLET: x64-windows-static
-      VCPKG_CACHE_DIR: ${{ runner.temp }}\vcpkg-cache
 
     steps:
       - name: Checkout repository
@@ -50,7 +49,7 @@ jobs:
       - name: Restore vcpkg binary cache
         uses: actions/cache@v6
         with:
-          path: ${{ env.VCPKG_CACHE_DIR }}
+          path: ${{ runner.temp }}/vcpkg-cache
           key: vcpkg-x64-static-${{ hashFiles('**/vcpkg.json') }}
           restore-keys: |
             vcpkg-x64-static-
@@ -63,13 +62,13 @@ jobs:
       - name: Integrate vcpkg
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force -Path "$env:VCPKG_CACHE_DIR" | Out-Null
+          New-Item -ItemType Directory -Force -Path "${{ runner.temp }}/vcpkg-cache" | Out-Null
           & "$env:VCPKG_INSTALLATION_ROOT\vcpkg.exe" integrate install
 
       - name: Build Release (x64)
         shell: pwsh
         env:
-          VCPKG_BINARY_SOURCES: "clear;files,${{ env.VCPKG_CACHE_DIR }},readwrite"
+          VCPKG_BINARY_SOURCES: "clear;files,${{ runner.temp }}/vcpkg-cache,readwrite"
         run: |
           msbuild Hababot2.sln `
             /p:Configuration=Release `

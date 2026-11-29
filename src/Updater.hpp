@@ -1,12 +1,12 @@
 #pragma once
 
+#include "Version.hpp"
+
 #include <tuple>
 #include <mutex>
 #include <atomic>
 #include <string>
 #include <filesystem>
-
-constexpr const char* APP_VERSION = "1.1.1";
 
 enum class UpdateState
 {
@@ -27,6 +27,7 @@ public:
 	static void DownloadAndApplyAsync();
 
 	static UpdateState State();
+	static std::string CurrentVersion();
 	static std::string AvailableVersion();
 	static int DownloadProgress();
 	static std::string StatusMessage();

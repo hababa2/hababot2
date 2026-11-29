@@ -959,6 +959,11 @@ void TwitchBot::RenderSettingsWindow()
 		{
 			if (ImGui::BeginTabItem("Queue & General"))
 			{
+				ImGui::AlignTextToFramePadding();
+				ImGui::Text(Updater::CurrentVersion().c_str());
+
+				ImGui::SameLine();
+
 				if (Updater::State() == UpdateState::Available)
 				{
 					std::string label = "Update to " + Updater::AvailableVersion();

@@ -312,6 +312,11 @@ std::string Updater::ComputeFileSha256(const std::filesystem::path& filePath)
 UpdateState Updater::State() { return state.load(); }
 int Updater::DownloadProgress() { return progress.load(); }
 
+std::string Updater::CurrentVersion()
+{
+	return "v" + std::string(APP_VERSION);
+}
+
 std::string Updater::AvailableVersion()
 {
 	std::lock_guard<std::mutex> lock(updateMtx);

@@ -14,6 +14,10 @@ std::unordered_map<std::string, CommandCallback> Commands::commandRegistry;
 
 void Commands::RegisterCommands()
 {
+	commandRegistry["!hababot2"] = [&](const ChatMessage& msg, const std::vector<std::string>& args) {
+		TwitchBot::SendMessage("Hababot2 is a custom Twitch chat viewer and clone hero song request manager, download for free here: https://github.com/hababa2/hababot2/releases");
+	};
+
 	commandRegistry["!sr"] = [&](const ChatMessage& msg, const std::vector<std::string>& args) {
 		if (!SongQueue::RequestsEnabled())
 		{

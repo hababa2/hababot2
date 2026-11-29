@@ -207,6 +207,7 @@
     <ClInclude Include="src\Theme.hpp" />
     <ClInclude Include="src\TwitchBot.hpp" />
     <ClInclude Include="src\Updater.hpp" />
+    <ClInclude Include="src\Version.hpp" />
     <ClInclude Include="src\Window.hpp" />
     <ClInclude Include="stb_image.h" />
   </ItemGroup>

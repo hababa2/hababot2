@@ -17,8 +17,6 @@ enum class AuthState
 class OAuth
 {
 public:
-	static bool Authenticate();
-
 	static bool TryRestoreSession();
 	static void StartOAuthFlow();
 	static void CancelOAuthFlow();

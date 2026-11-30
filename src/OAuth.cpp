@@ -10,7 +10,6 @@
 #include "boost/beast/http.hpp"
 #include "boost/asio/ip/tcp.hpp"
 
-#include <shellapi.h>
 #include <iostream>
 
 using json = nlohmann::json;
@@ -73,8 +72,7 @@ std::string OAuth::GetOAuthUrl()
 
 void OAuth::OpenAuthUrlInBrowser()
 {
-	std::string url = GetOAuthUrl();
-	ShellExecuteA(nullptr, "open", url.c_str(), nullptr, nullptr, SW_SHOW);
+	Window::OpenUrl(GetOAuthUrl());
 }
 
 bool OAuth::TryRestoreSession()

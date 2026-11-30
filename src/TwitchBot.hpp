@@ -90,7 +90,13 @@ struct CheerSegment
 	ImVec4 color;
 };
 
-using ChatSegment = std::variant<TextSegment, EmoteSegment, CheerSegment>;
+struct LinkSegment
+{
+	std::string displayText;
+	std::string url;
+};
+
+using ChatSegment = std::variant<TextSegment, EmoteSegment, CheerSegment, LinkSegment>;
 
 struct ChatMessage
 {
@@ -156,6 +162,12 @@ struct HypeTrainState
 	int goal = 100;
 };
 
+struct ParsedLink
+{
+	LinkSegment segment;
+	size_t consumedLen = 0;
+};
+
 struct TwitchTokens;
 
 class TwitchBot
@@ -201,6 +213,7 @@ private:
 	static bool IsExactMention(const std::string& message);
 	static std::vector<EmotePlacement> ParseEmotes(const std::string& rawEmotes);
 	static void ParseState(std::string_view raw, TwitchUser& user);
+	static std::optional<ParsedLink> TryParseLink(std::string_view word);
 	static std::string FormatEffectName(std::string_view rawId);
 	static AutoModAction EvaluateMessage(ChatMessage& msg);
 	static std::string NormalizeForSpamCheck(std::string_view input);

@@ -754,8 +754,6 @@ void TwitchBot::Render()
 
 			float chatW = availWidth - queueW - splitterWidth;
 
-			//TODO: PUT THE LETTER IN THE BAG
-
 			ImGui::BeginChild("ChatPane", ImVec2(chatW, availHeight), false, ImGuiChildFlags_AlwaysUseWindowPadding);
 			RenderChat();
 			ImGui::EndChild();
@@ -825,7 +823,7 @@ void TwitchBot::RenderChat()
 			{
 				std::visit([&](auto&& arg) {
 					using T = std::decay_t<decltype(arg)>;
-					if constexpr (std::is_same_v<T, EmoteSegment> || std::is_same_v<T, CheerSegment>) { ++contentCount; }
+					if constexpr (std::is_same_v<T, EmoteSegment> || std::is_same_v<T, CheerSegment> || std::is_same_v<T, LinkSegment>) { ++contentCount; }
 					else if constexpr (std::is_same_v<T, TextSegment>)
 					{
 						if (arg.text.find_first_not_of(" \t\r\n") != std::string::npos) { ++contentCount; }
@@ -1384,7 +1382,7 @@ void TwitchBot::DrawMessage(const ChatMessage& msg)
 					lastEmoteIdx = static_cast<int>(i);
 					++contentCount;
 				}
-				else if constexpr (std::is_same_v<T, CheerSegment>) { ++contentCount; }
+				else if constexpr (std::is_same_v<T, CheerSegment> || std::is_same_v<T, LinkSegment>) { ++contentCount; }
 				else if constexpr (std::is_same_v<T, TextSegment>)
 				{
 					if (arg.text.find_first_not_of(" \t\r\n") != std::string::npos) { ++contentCount; }
@@ -1526,6 +1524,55 @@ void TwitchBot::DrawMessage(const ChatMessage& msg)
 					ImGui::Text("%s", arg.amountText.c_str());
 					ImGui::PopStyleColor();
 					ImGui::PopFont();
+
+					ImGui::SameLine();
+				}
+				else if constexpr (std::is_same_v<T, LinkSegment>)
+				{
+					float linkWidth = ImGui::CalcTextSize(arg.displayText.c_str()).x;
+
+					if (ImGui::GetCursorScreenPos().x + linkWidth > maxWrapX &&
+						ImGui::GetCursorPosX() > ImGui::GetStyle().WindowPadding.x)
+					{
+						ImGui::NewLine();
+						originalY = ImGui::GetCursorPosY();
+					}
+
+					ImGui::SetCursorPosY(originalY);
+
+					ImVec4 linkCol = Theme::Current().accent;
+					ImGui::PushStyleColor(ImGuiCol_Text, linkCol);
+					ImGui::TextUnformatted(arg.displayText.c_str());
+					ImGui::PopStyleColor();
+
+					bool hovered = ImGui::IsItemHovered();
+					ImVec2 rMin = ImGui::GetItemRectMin();
+					ImVec2 rMax = ImGui::GetItemRectMax();
+
+					ImVec4 lineCol = linkCol;
+					lineCol.w = hovered ? 1.0f : 0.45f;
+					ImGui::GetWindowDrawList()->AddLine(
+						ImVec2(rMin.x, rMax.y - 1.0f),
+						ImVec2(rMax.x, rMax.y - 1.0f),
+						ImGui::ColorConvertFloat4ToU32(lineCol),
+						1.0f
+					);
+
+					if (hovered)
+					{
+						ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+
+						ImGui::PushFont(headerFont);
+						ImGui::PushStyleColor(ImGuiCol_Text, Theme::Current().text);
+						ImGui::SetTooltip("Open %s", arg.url.c_str());
+						ImGui::PopStyleColor();
+						ImGui::PopFont();
+					}
+
+					if (ImGui::IsItemClicked(ImGuiMouseButton_Left))
+					{
+						Window::OpenUrl(arg.url);
+					}
 
 					ImGui::SameLine();
 				}
@@ -2127,6 +2174,19 @@ void TwitchBot::AppendTextWithEmojis(std::vector<ChatSegment>& segments, const s
 				}
 			}
 
+			if (std::optional<ParsedLink> link = TryParseLink(word))
+			{
+				if (!currentText.empty())
+				{
+					segments.push_back(TextSegment{ currentText });
+					currentText.clear();
+				}
+
+				segments.push_back(std::move(link->segment));
+				i += link->consumedLen;
+				continue;
+			}
+
 			if (std::optional<std::string> thirdPartyUrl = Emotes::FindThirdPartyEmote(word))
 			{
 				if (!currentText.empty())
@@ -2326,6 +2386,42 @@ void TwitchBot::ParseState(std::string_view raw, TwitchUser& user)
 	}
 
 	if (user.color.empty()) { user.color = "#FFFFFF"; }
+}
+
+std::optional<ParsedLink> TwitchBot::TryParseLink(std::string_view word)
+{
+	std::string lowerPrefix;
+	size_t prefixLen = std::min<size_t>(word.size(), 8);
+	lowerPrefix.reserve(prefixLen);
+	for (size_t i = 0; i < prefixLen; ++i)
+	{
+		lowerPrefix.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(word[i]))));
+	}
+
+	bool hasScheme = lowerPrefix.starts_with("https://") || lowerPrefix.starts_with("http://");
+	bool hasWww = lowerPrefix.starts_with("www.");
+	if (!hasScheme && !hasWww) { return std::nullopt; }
+
+	size_t end = word.size();
+	while (end > 0)
+	{
+		char c = word[end - 1];
+		if (c == '.' || c == ',' || c == '!' || c == '?' || c == ';' || c == ':' || c == ')' || c == ']' || c == '"') { --end; }
+		else { break; }
+	}
+
+	std::string_view clean = word.substr(0, end);
+	size_t minLen = hasScheme ? 10 : 6;
+	if (clean.size() < minLen || clean.find('.') == std::string_view::npos)
+	{
+		return std::nullopt;
+	}
+
+	LinkSegment seg;
+	seg.displayText = std::string(clean);
+	seg.url = hasScheme ? seg.displayText : ("https://" + seg.displayText);
+
+	return ParsedLink{ std::move(seg), end };
 }
 
 std::string TwitchBot::FormatEffectName(std::string_view rawId)

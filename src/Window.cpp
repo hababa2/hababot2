@@ -24,6 +24,7 @@
 #include <windowsx.h>
 #include <dwmapi.h>
 #include <shobjidl.h>
+#include <shellapi.h>
 
 #pragma comment(lib, "dwmapi.lib")
 #pragma comment(lib, "d3d11.lib")
@@ -486,6 +487,11 @@ std::optional<std::filesystem::path> Window::PickImageFile()
 		return std::filesystem::path(fileBuf);
 	}
 	return std::nullopt;
+}
+
+void Window::OpenUrl(std::string url)
+{
+	ShellExecuteA(nullptr, "open", url.c_str(), nullptr, nullptr, SW_SHOW);
 }
 
 ID3D11Device* Window::GetDevice()

@@ -78,7 +78,7 @@ void Commands::RegisterCommands()
 			return;
 		}
 
-		SongQueue::requestsEnabled = true;
+		Config::data.queue.requestsEnabled = true;
 		SongQueue::BroadcastState();
 		SongQueue::SaveToConfig();
 		TwitchBot::SendMessage("Song requests are now OPEN! Use !sr <Artist - Song> or https://songs.hababot2.com/" + OAuth::ChannelName());
@@ -93,7 +93,7 @@ void Commands::RegisterCommands()
 			return;
 		}
 
-		SongQueue::requestsEnabled = false;
+		Config::data.queue.requestsEnabled = false;
 		SongQueue::BroadcastState();
 		SongQueue::SaveToConfig();
 		TwitchBot::SendMessage("Song requests are now CLOSED!");

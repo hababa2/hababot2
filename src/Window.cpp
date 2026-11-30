@@ -331,10 +331,12 @@ void Window::SetAlwaysOnTop(bool enabled)
 	);
 }
 
-void Window::EnableNativeTitleBarDrag(void* platformHandle)
+void Window::EnableNativeTitleBarDrag(void* platformHandle, int headerButtonsWidthPx)
 {
 	HWND targetHwnd = static_cast<HWND>(platformHandle);
-	if (!targetHwnd || targetHwnd == hWnd || targetHwnd == hookedQueueHwnd) { return; }
+	if (!targetHwnd) { return; }
+
+	SetPropW(targetHwnd, L"HababotHeaderBtnsW", reinterpret_cast<HANDLE>(static_cast<INT_PTR>(headerButtonsWidthPx)));
 
 	if (GetPropW(targetHwnd, L"HababotQueueInit") == nullptr)
 	{
@@ -745,7 +747,10 @@ LRESULT CALLBACK Window::QueueViewportWndProc(HWND hwnd, UINT msg, WPARAM wParam
 		const float dpiScale = ImGui_ImplWin32_GetDpiScaleForHwnd(hwnd);
 		const int border = static_cast<int>(std::lround(8.0f * dpiScale));
 		const int titleBarHeight = static_cast<int>(std::lround(32.0f * dpiScale));
-		const int headerBtnsWidth = static_cast<int>(std::lround(120.0f * dpiScale));
+
+		INT_PTR rawBtnsW = reinterpret_cast<INT_PTR>(GetPropW(hwnd, L"HababotHeaderBtnsW"));
+		float baseBtnsW = (rawBtnsW > 0) ? static_cast<float>(rawBtnsW) : 120.0f;
+		const int headerBtnsWidth = static_cast<int>(std::lround(baseBtnsW * dpiScale));
 
 		if (pt.x < border && pt.y < border) { return HTTOPLEFT; }
 		if (pt.x > rc.right - border && pt.y < border) { return HTTOPRIGHT; }

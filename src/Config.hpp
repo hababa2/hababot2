@@ -84,7 +84,10 @@ public:
 private:
 	static void RenderPathEditor();
 	static void RenderOnboarding();
+	static void RenderSettingsWindow();
+	static void RenderCopyUrlRow(const char* id, const char* label, const std::string& url, const char* hint);
 
+	static bool showSettings;
 	static std::mutex mtx;
 
 	friend class TwitchBot;

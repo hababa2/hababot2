@@ -78,12 +78,10 @@ private:
 	static std::string currentAlbumArtDataUri;
 	static std::string defaultAlbumArtDataUri;
 
-	static bool requestsEnabled;
-	static bool queueVisible;
-
 	static HANDLE JobHandle;
 	static HANDLE ProcessHandle;
 
 	friend class TwitchBot;
 	friend class Commands;
+	friend class Config;
 };

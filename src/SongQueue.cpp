@@ -35,17 +35,12 @@ ID3D11ShaderResourceView* SongQueue::defaultAlbumArt;
 std::string SongQueue::currentAlbumArtDataUri;
 std::string SongQueue::defaultAlbumArtDataUri;
 
-bool SongQueue::requestsEnabled = true;
-bool SongQueue::queueVisible = true;
-
 HANDLE SongQueue::JobHandle = nullptr;
 HANDLE SongQueue::ProcessHandle = nullptr;
 
 void SongQueue::LoadFromConfig()
 {
 	std::lock_guard<std::mutex> lock(mtx);
-	requestsEnabled = Config::data.queue.requestsEnabled;
-	queueVisible = Config::data.queue.queueVisible;
 
 	songQueue.clear();
 	for (const auto& item : Config::data.queue.items)
@@ -61,8 +56,6 @@ void SongQueue::SaveToConfig()
 {
 	{
 		std::lock_guard<std::mutex> lock(mtx);
-		Config::data.queue.requestsEnabled = requestsEnabled;
-		Config::data.queue.queueVisible = queueVisible;
 		Config::data.queue.items.clear();
 
 		for (const auto& song : songQueue)
@@ -168,7 +161,7 @@ void SongQueue::RenderSongQueue()
 
 	float footerHeight = 36.0f;
 	ImGui::BeginChild("QueueListScroll", ImVec2(0, -footerHeight), false);
-	if (queueVisible)
+	if (Config::data.queue.queueVisible)
 	{
 		int64_t totalMs = 0;
 		int unknownCount = 0;
@@ -662,8 +655,8 @@ void SongQueue::BroadcastState()
 {
 	nlohmann::json statePayload = {
 		{ "action", "queue_state" },
-		{ "requests_enabled", requestsEnabled },
-		{ "queue_visible", queueVisible }
+		{ "requests_enabled", Config::data.queue.requestsEnabled },
+		{ "queue_visible", Config::data.queue.queueVisible }
 	};
 	TwitchBot::SendToRelay(statePayload.dump());
 	SaveToConfig();
@@ -780,7 +773,7 @@ size_t SongQueue::QueueSize()
 
 bool SongQueue::RequestsEnabled()
 {
-	return requestsEnabled;
+	return Config::data.queue.requestsEnabled;
 }
 
 const char* SongQueue::DetectImageMime(const uint8_t* data, size_t size)

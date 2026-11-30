@@ -196,7 +196,6 @@ private:
 
 	static void RenderChat();
 	static void RenderQueueWindow();
-	static void RenderSettingsWindow();
 	static void DrawUsername(const ChatMessage& msg);
 	static void DrawMessage(const ChatMessage& msg);
 	static void DrawPinIcon(ImDrawList* drawList, ImVec2 pMin, ImVec2 pMax, bool pinned, ImVec4 baseCol);
@@ -219,6 +218,9 @@ private:
 	static std::string NormalizeForSpamCheck(std::string_view input);
 	static awaitable<void> WriteLoop();
 
+	static size_t Utf8CharLen(unsigned char c);
+	static size_t NextFittingChunk(std::string_view sv, float maxWidth);
+
 	static void DrawEffectAccentBar(ImDrawList* drawList, ImVec2 posMin, ImVec2 posMax, std::string_view effectId, const ImVec4& baseAccent, float dpiScale);
 	static ImVec4 HexToImvec4(const std::string& hex);
 	static ImVec4 HsvToRgba(float h, float s, float v, float a);
@@ -228,7 +230,6 @@ private:
 
 	static bool botStarted;
 	static bool isRunning;
-	static bool showSettings;
 	static bool showCommandManager;
 	static bool relayWriteInProgress;
 	static std::atomic<bool> relayConnected;
@@ -263,5 +264,6 @@ private:
 	friend class SongQueue;
 	friend class SongLibrary;
 	friend class Commands;
+	friend class Config;
 	friend class Debug;
 };

@@ -27,7 +27,6 @@
 
 bool TwitchBot::botStarted = false;
 bool TwitchBot::isRunning = true;
-bool TwitchBot::showSettings = false;
 bool TwitchBot::showCommandManager = false;
 bool TwitchBot::relayWriteInProgress = false;
 std::atomic<bool> TwitchBot::relayConnected{ false };
@@ -329,7 +328,7 @@ asio::awaitable<void> TwitchBot::ConnectToRelay()
 					}
 					else if (action == "request_song")
 					{
-						if (!SongQueue::requestsEnabled)
+						if (!Config::data.queue.requestsEnabled)
 						{
 							std::cout << "[BOT] Request ignored: Queue is currently closed.\n";
 							continue;
@@ -609,7 +608,7 @@ void TwitchBot::Render()
 
 				if (ImGui::Button((pillLabel + "##UpdatePill").c_str(), ImVec2(pillWidth, pillHeight)))
 				{
-					showSettings = true;
+					Config::showSettings = true;
 					ImGui::OpenPopup("Settings");
 				}
 
@@ -643,8 +642,8 @@ void TwitchBot::Render()
 		ImGui::SetCursorPos(ImVec2(winWidth - btnWidth * 4.0f, 0.0f));
 		if (ImGui::Button("\xE2\x9A\x99##Settings", ImVec2(btnWidth, titleBarHeight)))
 		{
-			showSettings = true;
-			ImGui::OpenPopup("Settings");
+			Config::showSettings = true;
+			ImGui::SetWindowFocus("Settings");
 		}
 
 		if (ImGui::IsItemHovered())
@@ -703,7 +702,7 @@ void TwitchBot::Render()
 		isRunning = false;
 	}
 
-	if (!isRunning || (!showSettings && ImGui::IsKeyPressed(ImGuiKey_Escape))) { Window::Close(); }
+	if (!isRunning || (!Config::showSettings && ImGui::IsKeyPressed(ImGuiKey_Escape))) { Window::Close(); }
 
 	ImGui::PopStyleColor(2);
 	ImGui::PopStyleVar(2);
@@ -725,7 +724,6 @@ void TwitchBot::Render()
 	{
 		TwitchBot::Start();
 
-		RenderSettingsWindow();
 		Debug::RenderDebugTools();
 
 		if (hypeTrain.isActive)
@@ -800,9 +798,13 @@ void TwitchBot::Render()
 
 	ImGui::End();
 
-	if (Config::data.window.detachQueueWindow)
+	if (!needsOnboarding)
 	{
-		RenderQueueWindow();
+		Config::RenderSettingsWindow();
+		if (Config::data.window.detachQueueWindow)
+		{
+			RenderQueueWindow();
+		}
 	}
 
 	ImGui::Render();
@@ -1048,268 +1050,6 @@ void TwitchBot::RenderQueueWindow()
 	ImGui::End();
 }
 
-void TwitchBot::RenderSettingsWindow()
-{
-	if (showSettings && !ImGui::IsPopupOpen("Settings"))
-	{
-		ImGui::OpenPopup("Settings");
-	}
-
-	ImVec2 center = ImGui::GetMainViewport()->GetCenter();
-	ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-	ImGui::SetNextWindowSize(ImVec2(660, 480), ImGuiCond_FirstUseEver);
-	ImGui::PushFont(font);
-
-	if (ImGui::BeginPopupModal("Settings", &showSettings, ImGuiWindowFlags_AlwaysAutoResize))
-	{
-		if (ImGui::IsKeyPressed(ImGuiKey_Escape))
-		{
-			showSettings = false;
-			ImGui::CloseCurrentPopup();
-		}
-
-		if (ImGui::BeginTabBar("SettingsTabs"))
-		{
-			if (ImGui::BeginTabItem("Queue & General"))
-			{
-				ImGui::AlignTextToFramePadding();
-				ImGui::PushStyleColor(ImGuiCol_Text, Theme::Current().textMuted);
-				ImGui::TextUnformatted(Updater::CurrentVersion().c_str());
-				ImGui::PopStyleColor();
-				ImGui::SameLine();
-
-				if (Updater::State() == UpdateState::Available)
-				{
-					std::string label = "Update to " + Updater::AvailableVersion();
-					if (ImGui::Button(label.c_str()))
-					{
-						Updater::DownloadAndApplyAsync();
-					}
-				}
-				else if (Updater::State() == UpdateState::Downloading)
-				{
-					ImGui::Text("Updating... %d%%", Updater::DownloadProgress());
-				}
-
-				ImGui::Spacing();
-				ImGui::PushFont(boldFont);
-				ImGui::TextUnformatted("Song Queue");
-				ImGui::PopFont();
-				ImGui::Separator();
-				ImGui::Spacing();
-
-				if (ImGui::Checkbox("Enable Requests", &SongQueue::requestsEnabled))
-				{
-					SongQueue::BroadcastState();
-				}
-
-				if (ImGui::Checkbox("Show Queue", &SongQueue::queueVisible))
-				{
-					SongQueue::BroadcastState();
-				}
-
-				ImGui::SetNextItemWidth(110.0f);
-				if (ImGui::InputInt("Max Requests / User", &Config::data.queue.maxRequestsPerUser, 1, 1))
-				{
-					Config::data.queue.maxRequestsPerUser = std::clamp(Config::data.queue.maxRequestsPerUser, 0, 50);
-					Config::Save();
-				}
-				ImGui::SameLine();
-				ImGui::PushStyleColor(ImGuiCol_Text, Theme::Current().textMuted);
-				ImGui::TextUnformatted("(0 = Unlimited)");
-				ImGui::PopStyleColor();
-
-				ImGui::Spacing();
-				ImGui::PushFont(boldFont);
-				ImGui::TextUnformatted("General");
-				ImGui::PopFont();
-				ImGui::Separator();
-				ImGui::Spacing();
-
-				if (ImGui::Checkbox("Always on Top", &Config::data.window.alwaysOnTop))
-				{
-					Window::SetAlwaysOnTop(Config::data.window.alwaysOnTop);
-					Config::Save();
-				}
-
-				if (ImGui::Checkbox("Queue Always on Top", &Config::data.window.queueAlwaysOnTop))
-				{
-					Config::Save();
-				}
-
-				float opacityPct = Config::data.window.backgroundOpacity * 100.0f;
-				ImGui::SetNextItemWidth(220.0f);
-				if (ImGui::SliderFloat("Background Opacity", &opacityPct, 0.0f, 100.0f, "%.0f%%"))
-				{
-					Config::data.window.backgroundOpacity = std::clamp(opacityPct / 100.0f, 0.0f, 1.0f);
-					ImGui::GetStyle().Colors[ImGuiCol_WindowBg].w = Config::data.window.backgroundOpacity;
-				}
-				if (ImGui::IsItemDeactivatedAfterEdit())
-				{
-					SongQueue::BroadcastTheme();
-					Config::Save();
-				}
-
-				ImGui::Spacing();
-				ImGui::PushFont(boldFont);
-				ImGui::TextUnformatted("OBS Browser Sources");
-				ImGui::PopFont();
-				ImGui::Separator();
-				ImGui::Spacing();
-
-				std::string channel = OAuth::ChannelName();
-				std::transform(channel.begin(), channel.end(), channel.begin(),
-					[](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-
-				if (channel.empty())
-				{
-					ImGui::PushStyleColor(ImGuiCol_Text, Theme::Current().textMuted);
-					ImGui::TextWrapped("Connect your Twitch account to generate your personal OBS overlay URLs.");
-					ImGui::PopStyleColor();
-				}
-				else
-				{
-					const std::string base = "https://songs.hababot2.com/" + channel;
-					RenderCopyUrlRow("obs_np", "Now Playing Overlay", base + "/now-playing", "(Recommended: 500x140)");
-					RenderCopyUrlRow("obs_queue", "Song Queue Overlay", base + "/queue", "(Recommended: 400x450)");
-				}
-
-				ImGui::Spacing();
-				ImGui::PushFont(boldFont);
-				ImGui::TextUnformatted("Appearance");
-				ImGui::PopFont();
-				ImGui::Separator();
-				ImGui::Spacing();
-
-				const auto& allThemes = Theme::GetAll();
-				const std::string& currentName = Theme::Current().name;
-
-				ImGui::SetNextItemWidth(220.0f);
-				if (ImGui::BeginCombo("Theme", currentName.c_str()))
-				{
-					for (const ThemeData& t : allThemes)
-					{
-						bool selected = (t.name == currentName);
-						if (ImGui::Selectable(t.name.c_str(), selected))
-						{
-							Theme::SetActive(t.name);
-							Config::data.themeName = t.name;
-							SongQueue::BroadcastTheme();
-							Config::Save();
-						}
-						if (selected) { ImGui::SetItemDefaultFocus(); }
-					}
-					ImGui::EndCombo();
-				}
-
-				ImGui::SameLine();
-				if (ImGui::Button("Reload Themes"))
-				{
-					Theme::ReloadThemes();
-					SongQueue::BroadcastTheme();
-				}
-
-				ImGui::Spacing();
-				ImGui::PushFont(boldFont);
-				ImGui::TextUnformatted("Default Album Art");
-				ImGui::PopFont();
-				ImGui::Separator();
-				ImGui::Spacing();
-
-				if (SongQueue::defaultAlbumArt)
-				{
-					ImGui::Image((void*)SongQueue::defaultAlbumArt, ImVec2(48.0f, 48.0f));
-					ImGui::SameLine();
-				}
-
-				ImGui::BeginGroup();
-				if (ImGui::Button("Choose Image..."))
-				{
-					if (auto picked = Window::PickImageFile())
-					{
-						std::error_code ec;
-						std::filesystem::path dst = Paths::DataDir() / L"custom_default_album.img";
-						std::filesystem::copy_file(*picked, dst, std::filesystem::copy_options::overwrite_existing, ec);
-						if (!ec)
-						{
-							SongQueue::LoadDefaultAlbumArt();
-						}
-					}
-				}
-
-				std::error_code ec;
-				bool hasCustomArt = std::filesystem::exists(Paths::DataDir() / L"custom_default_album.img", ec);
-				if (hasCustomArt)
-				{
-					ImGui::SameLine();
-					if (ImGui::Button("Reset Default"))
-					{
-						std::filesystem::remove(Paths::DataDir() / L"custom_default_album.img", ec);
-						SongQueue::LoadDefaultAlbumArt();
-					}
-				}
-				ImGui::EndGroup();
-
-				ImGui::EndTabItem();
-			}
-
-			if (ImGui::BeginTabItem("Song Folders"))
-			{
-				ImGui::Spacing();
-				Config::RenderPathEditor();
-
-				ImGui::Spacing();
-				ImGui::Separator();
-				ImGui::Spacing();
-
-				if (ImGui::Button("Save & Rescan Songs", ImVec2(180.0f, 32.0f)))
-				{
-					auto& folders = Config::data.songFolders;
-					folders.erase(std::remove_if(folders.begin(), folders.end(),
-						[](const std::string& s) { return s.empty(); }), folders.end());
-
-					Config::Save();
-					SongLibrary::Initialize();
-				}
-
-				ImGui::SameLine();
-
-				if (ImGui::Button("Revert Changes", ImVec2(130.0f, 32.0f)))
-				{
-					Config::Load();
-				}
-
-				ImGui::EndTabItem();
-			}
-
-			if (ImGui::BeginTabItem("Customize Commands"))
-			{
-				ImGui::Spacing();
-				Commands::RenderCommandManager();
-				ImGui::EndTabItem();
-			}
-
-			if (ImGui::BeginTabItem("Theme Editor"))
-			{
-				ImGui::Spacing();
-				Theme::RenderEditor();
-				ImGui::EndTabItem();
-			}
-
-			ImGui::EndTabBar();
-		}
-
-		ImGui::EndPopup();
-	}
-
-	ImGui::PopFont();
-
-	if (!showSettings)
-	{
-		Theme::EndPreview();
-	}
-}
-
 void TwitchBot::DrawUsername(const ChatMessage& msg)
 {
 	float currentFontHeight = ImGui::GetFontSize();
@@ -1360,6 +1100,9 @@ void TwitchBot::DrawMessage(const ChatMessage& msg)
 	ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0, 3));
 
 	float maxWrapX = ImGui::GetWindowPos().x + ImGui::GetWindowContentRegionMax().x;
+	const float padX = ImGui::GetStyle().WindowPadding.x;
+	const float lineStartX = ImGui::GetWindowPos().x + padX;
+	const float fullLineWidth = std::max(32.0f, maxWrapX - lineStartX);
 	float currentFontHeight = ImGui::GetFontSize();
 	ImVec2 emoteSize(currentFontHeight * 1.5f, currentFontHeight * 1.5f);
 	float originalY = ImGui::GetCursorPosY();
@@ -1410,26 +1153,58 @@ void TwitchBot::DrawMessage(const ChatMessage& msg)
 
 				if constexpr (std::is_same_v<T, TextSegment>)
 				{
-					std::string text = arg.text;
+					std::string_view text = arg.text;
 					size_t start = 0;
 
 					while (start < text.length())
 					{
 						size_t nextSpace = text.find(' ', start);
-						size_t wordEnd = (nextSpace == std::string::npos) ? text.length() : nextSpace + 1;
+						size_t wordEnd = (nextSpace == std::string_view::npos) ? text.length() : nextSpace + 1;
 
-						std::string word = text.substr(start, wordEnd - start);
-						float wordWidth = ImGui::CalcTextSize(word.c_str()).x;
+						std::string_view word = text.substr(start, wordEnd - start);
+						float wordWidth = ImGui::CalcTextSize(word.data(), word.data() + word.size()).x;
+						float availX = maxWrapX - ImGui::GetCursorScreenPos().x;
 
-						if (ImGui::GetCursorScreenPos().x + wordWidth > maxWrapX && ImGui::GetCursorPosX() > ImGui::GetStyle().WindowPadding.x)
+						if (wordWidth <= availX)
 						{
-							ImGui::NewLine();
-							originalY = ImGui::GetCursorPosY();
+							ImGui::SetCursorPosY(originalY);
+							ImGui::TextUnformatted(word.data(), word.data() + word.size());
+							ImGui::SameLine();
 						}
+						else if (wordWidth <= fullLineWidth)
+						{
+							if (ImGui::GetCursorPosX() > padX)
+							{
+								ImGui::NewLine();
+								originalY = ImGui::GetCursorPosY();
+							}
+							ImGui::SetCursorPosY(originalY);
+							ImGui::TextUnformatted(word.data(), word.data() + word.size());
+							ImGui::SameLine();
+						}
+						else
+						{
+							if (availX < 24.0f && ImGui::GetCursorPosX() > padX)
+							{
+								ImGui::NewLine();
+								originalY = ImGui::GetCursorPosY();
+							}
 
-						ImGui::SetCursorPosY(originalY);
-						ImGui::Text("%s", word.c_str());
-						ImGui::SameLine();
+							size_t offsetInWord = 0;
+							while (offsetInWord < word.size())
+							{
+								float chunkAvail = std::max(16.0f, maxWrapX - ImGui::GetCursorScreenPos().x);
+								size_t chunkLen = NextFittingChunk(word.substr(offsetInWord), chunkAvail);
+								std::string_view chunk = word.substr(offsetInWord, chunkLen);
+
+								ImGui::SetCursorPosY(originalY);
+								ImGui::TextUnformatted(chunk.data(), chunk.data() + chunk.size());
+
+								offsetInWord += chunkLen;
+								if (offsetInWord < word.size()) { originalY = ImGui::GetCursorPosY(); }
+								else { ImGui::SameLine(); }
+							}
+						}
 
 						start = wordEnd;
 					}
@@ -1529,52 +1304,71 @@ void TwitchBot::DrawMessage(const ChatMessage& msg)
 				}
 				else if constexpr (std::is_same_v<T, LinkSegment>)
 				{
-					float linkWidth = ImGui::CalcTextSize(arg.displayText.c_str()).x;
+					std::string_view display = arg.displayText;
+					float linkWidth = ImGui::CalcTextSize(display.data(), display.data() + display.size()).x;
+					float availX = maxWrapX - ImGui::GetCursorScreenPos().x;
 
-					if (ImGui::GetCursorScreenPos().x + linkWidth > maxWrapX &&
-						ImGui::GetCursorPosX() > ImGui::GetStyle().WindowPadding.x)
+					if (linkWidth > availX && ImGui::GetCursorPosX() > padX)
 					{
-						ImGui::NewLine();
-						originalY = ImGui::GetCursorPosY();
+						if (linkWidth <= fullLineWidth || availX < 24.0f)
+						{
+							ImGui::NewLine();
+							originalY = ImGui::GetCursorPosY();
+						}
 					}
-
-					ImGui::SetCursorPosY(originalY);
 
 					ImVec4 linkCol = Theme::Current().accent;
-					ImGui::PushStyleColor(ImGuiCol_Text, linkCol);
-					ImGui::TextUnformatted(arg.displayText.c_str());
-					ImGui::PopStyleColor();
+					size_t offsetInLink = 0;
 
-					bool hovered = ImGui::IsItemHovered();
-					ImVec2 rMin = ImGui::GetItemRectMin();
-					ImVec2 rMax = ImGui::GetItemRectMax();
-
-					ImVec4 lineCol = linkCol;
-					lineCol.w = hovered ? 1.0f : 0.45f;
-					ImGui::GetWindowDrawList()->AddLine(
-						ImVec2(rMin.x, rMax.y - 1.0f),
-						ImVec2(rMax.x, rMax.y - 1.0f),
-						ImGui::ColorConvertFloat4ToU32(lineCol),
-						1.0f
-					);
-
-					if (hovered)
+					while (offsetInLink < display.size())
 					{
-						ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+						float chunkAvail = std::max(16.0f, maxWrapX - ImGui::GetCursorScreenPos().x);
+						size_t chunkLen = NextFittingChunk(display.substr(offsetInLink), chunkAvail);
+						std::string_view chunk = display.substr(offsetInLink, chunkLen);
 
-						ImGui::PushFont(headerFont);
-						ImGui::PushStyleColor(ImGuiCol_Text, Theme::Current().text);
-						ImGui::SetTooltip("Open %s", arg.url.c_str());
+						ImGui::SetCursorPosY(originalY);
+						ImGui::PushStyleColor(ImGuiCol_Text, linkCol);
+						ImGui::TextUnformatted(chunk.data(), chunk.data() + chunk.size());
 						ImGui::PopStyleColor();
-						ImGui::PopFont();
-					}
 
-					if (ImGui::IsItemClicked(ImGuiMouseButton_Left))
-					{
-						Window::OpenUrl(arg.url);
-					}
+						bool hovered = ImGui::IsItemHovered();
+						ImVec2 rMin = ImGui::GetItemRectMin();
+						ImVec2 rMax = ImGui::GetItemRectMax();
 
-					ImGui::SameLine();
+						ImVec4 lineCol = linkCol;
+						lineCol.w = hovered ? 1.0f : 0.45f;
+						ImGui::GetWindowDrawList()->AddLine(
+							ImVec2(rMin.x, rMax.y - 1.0f),
+							ImVec2(rMax.x, rMax.y - 1.0f),
+							ImGui::ColorConvertFloat4ToU32(lineCol),
+							1.0f
+						);
+
+						if (hovered)
+						{
+							ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+							ImGui::PushFont(headerFont);
+							ImGui::PushStyleColor(ImGuiCol_Text, Theme::Current().text);
+							ImGui::SetTooltip("Open %s", arg.url.c_str());
+							ImGui::PopStyleColor();
+							ImGui::PopFont();
+						}
+
+						if (ImGui::IsItemClicked(ImGuiMouseButton_Left))
+						{
+							Window::OpenUrl(arg.url);
+						}
+
+						offsetInLink += chunkLen;
+						if (offsetInLink < display.size())
+						{
+							originalY = ImGui::GetCursorPosY();
+						}
+						else
+						{
+							ImGui::SameLine();
+						}
+					}
 				}
 			}, segment);
 
@@ -1605,49 +1399,6 @@ void TwitchBot::DrawPinIcon(ImDrawList* drawList, ImVec2 pMin, ImVec2 pMax, bool
 	drawList->AddQuadFilled(rot(-2.2f, -6.0f), rot(2.2f, -6.0f), rot(3.2f, 0.5f), rot(-3.2f, 0.5f), iconCol);
 	drawList->AddLine(rot(-5.0f, 0.5f), rot(5.0f, 0.5f), iconCol, 2.0f);
 	drawList->AddLine(rot(0.0f, 0.5f), rot(0.0f, 6.5f), iconCol, 1.6f);
-}
-
-void TwitchBot::RenderCopyUrlRow(const char* id, const char* label, const std::string& url, const char* hint)
-{
-	ImGui::PushID(id);
-
-	ImGui::TextUnformatted(label);
-	if (hint)
-	{
-		ImGui::SameLine();
-		ImGui::PushStyleColor(ImGuiCol_Text, Theme::Current().textMuted);
-		ImGui::TextUnformatted(hint);
-		ImGui::PopStyleColor();
-	}
-
-	const float buttonWidth = 85.0f * ImGui::GetWindowViewport()->DpiScale;
-	const float spacing = ImGui::GetStyle().ItemSpacing.x;
-	ImGui::SetNextItemWidth(std::max(120.0f, ImGui::GetContentRegionAvail().x - buttonWidth - spacing));
-
-	std::string display = url;
-	ImGui::InputText("##url", display.data(), display.size() + 1, ImGuiInputTextFlags_ReadOnly);
-
-	ImGui::SameLine();
-	bool isCopied = (lastCopiedId == id && ImGui::GetTime() < copiedFeedbackUntil);
-	if (isCopied)
-	{
-		ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.18f, 0.55f, 0.34f, 1.0f));
-		ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.18f, 0.55f, 0.34f, 1.0f));
-	}
-
-	if (ImGui::Button(isCopied ? "Copied!" : "Copy", ImVec2(buttonWidth, 0.0f)))
-	{
-		ImGui::SetClipboardText(url.c_str());
-		lastCopiedId = id;
-		copiedFeedbackUntil = ImGui::GetTime() + 2.0;
-	}
-
-	if (isCopied)
-	{
-		ImGui::PopStyleColor(2);
-	}
-
-	ImGui::PopID();
 }
 
 void TwitchBot::SendMessage(const std::string& text)
@@ -2570,6 +2321,40 @@ awaitable<void> TwitchBot::WriteLoop()
 		co_await ws->async_write(asio::buffer(writeQueue.front()), use_awaitable);
 		writeQueue.pop();
 	}
+}
+
+size_t TwitchBot::Utf8CharLen(unsigned char c)
+{
+	if ((c & 0x80) == 0) { return 1; }
+	if ((c & 0xE0) == 0xC0) { return 2; }
+	if ((c & 0xF0) == 0xE0) { return 3; }
+	if ((c & 0xF8) == 0xF0) { return 4; }
+	return 1;
+}
+
+size_t TwitchBot::NextFittingChunk(std::string_view sv, float maxWidth)
+{
+	if (sv.empty()) { return 0; }
+
+	size_t pos = 0;
+	size_t lastGood = 0;
+
+	while (pos < sv.size())
+	{
+		size_t step = Utf8CharLen(static_cast<unsigned char>(sv[pos]));
+		size_t nextPos = std::min(sv.size(), pos + step);
+
+		float w = ImGui::CalcTextSize(sv.data(), sv.data() + nextPos).x;
+		if (w > maxWidth && lastGood > 0)
+		{
+			return lastGood;
+		}
+
+		lastGood = nextPos;
+		pos = nextPos;
+	}
+
+	return lastGood;
 }
 
 void TwitchBot::DrawEffectAccentBar(ImDrawList* drawList, ImVec2 posMin, ImVec2 posMax, std::string_view effectId, const ImVec4& baseAccent, float dpiScale)

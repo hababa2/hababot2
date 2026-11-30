@@ -331,12 +331,13 @@ void Window::SetAlwaysOnTop(bool enabled)
 	);
 }
 
-void Window::EnableNativeTitleBarDrag(void* platformHandle, int headerButtonsWidthPx)
+void Window::EnableNativeTitleBarDrag(void* platformHandle, int headerButtonsWidthPx, bool saveQueueBounds)
 {
 	HWND targetHwnd = static_cast<HWND>(platformHandle);
 	if (!targetHwnd) { return; }
 
 	SetPropW(targetHwnd, L"HababotHeaderBtnsW", reinterpret_cast<HANDLE>(static_cast<INT_PTR>(headerButtonsWidthPx)));
+	SetPropW(targetHwnd, L"HababotSaveQueueBounds", reinterpret_cast<HANDLE>(static_cast<INT_PTR>(saveQueueBounds ? 1 : 0)));
 
 	if (GetPropW(targetHwnd, L"HababotQueueInit") == nullptr)
 	{
@@ -653,27 +654,7 @@ LRESULT __stdcall Window::WindowsMessageProc(HWND hWnd, UINT msg, WPARAM wParam,
 	case WM_SETCURSOR: {
 		switch (LOWORD(lParam))
 		{
-		case HTCLIENT: { SetCursor(currentCursor); } return 1; //Client Area
-			//case HTCAPTION: { SetCursor(arrow); } return 1; //Title Bar
-			//case HTSYSMENU: { SetCursor(hand); } return 1; //Window Menu
-			//case HTGROWBOX: { SetCursor(arrow); } return 1; //Size Box?
-			//case HTMENU: { SetCursor(hand); } return 1; //Menu
-			//case HTHSCROLL: { SetCursor(hand); } return 1; //Horizontal Scroll Bar
-			//case HTVSCROLL: { SetCursor(hand); } return 1; //Vertical Scroll Bar
-			//case HTMINBUTTON: { SetCursor(hand); } return 1; //Minimize Button
-			//case HTMAXBUTTON: { SetCursor(hand); } return 1; //Maximize Button
-			//case HTLEFT: { SetCursor(sizeWE); } return 1; //Border Left
-			//case HTRIGHT: { SetCursor(sizeWE); } return 1; //Border Right
-			//case HTTOP: { SetCursor(sizeNS); } return 1; //Border Top
-			//case HTTOPLEFT: { SetCursor(sizeNWSE); } return 1; //Border Top Left
-			//case HTTOPRIGHT: { SetCursor(sizeNESW); } return 1; //Border Top Right
-			//case HTBOTTOM: { SetCursor(sizeNS); } return 1; //Border Bottom
-			//case HTBOTTOMLEFT: { SetCursor(sizeNESW); } return 1; //Border Bottom Left
-			//case HTBOTTOMRIGHT: { SetCursor(sizeNWSE); } return 1; //Border Bottom Right
-			//case HTBORDER: { SetCursor(arrow); } return 1; //Any Border (Not Resizable)
-			//case HTOBJECT: { SetCursor(); } return 1;
-			//case HTCLOSE: { SetCursor(); } return 1;
-			//case HTHELP: { SetCursor(); } return 1;
+		case HTCLIENT: { SetCursor(currentCursor); } return 1;
 		default: break;
 		}
 	} break;
@@ -708,15 +689,18 @@ LRESULT CALLBACK Window::QueueViewportWndProc(HWND hwnd, UINT msg, WPARAM wParam
 		KillTimer(hwnd, ResizeTimerId);
 		Window::resizing = false;
 
-		RECT rc{};
-		if (GetWindowRect(hwnd, &rc))
+		if (GetPropW(hwnd, L"HababotSaveQueueBounds") != nullptr)
 		{
-			Config::data.window.queueWinX = rc.left;
-			Config::data.window.queueWinY = rc.top;
-			Config::data.window.queueWinW = rc.right - rc.left;
-			Config::data.window.queueWinH = rc.bottom - rc.top;
-			Config::data.window.hasSavedQueueBounds = true;
-			Config::Save();
+			RECT rc{};
+			if (GetWindowRect(hwnd, &rc))
+			{
+				Config::data.window.queueWinX = rc.left;
+				Config::data.window.queueWinY = rc.top;
+				Config::data.window.queueWinW = rc.right - rc.left;
+				Config::data.window.queueWinH = rc.bottom - rc.top;
+				Config::data.window.hasSavedQueueBounds = true;
+				Config::Save();
+			}
 		}
 	} break;
 	case WM_TIMER: {

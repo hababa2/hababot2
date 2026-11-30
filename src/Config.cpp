@@ -490,7 +490,7 @@ void Config::RenderSettingsWindow()
 	if (ImGui::Begin("Settings", &showSettings, settingsWinFlags))
 	{
 		const ThemeData& t = Theme::Current();
-		Window::EnableNativeTitleBarDrag(ImGui::GetWindowViewport()->PlatformHandle, 40);
+		Window::EnableNativeTitleBarDrag(ImGui::GetWindowViewport()->PlatformHandle, 40, false);
 
 		const float dpiScale = ImGui::GetWindowViewport()->DpiScale;
 		const float titleBarHeight = 32.0f * dpiScale;

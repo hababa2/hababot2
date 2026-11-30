@@ -754,7 +754,9 @@ void TwitchBot::Render()
 
 			float chatW = availWidth - queueW - splitterWidth;
 
-			ImGui::BeginChild("ChatPane", ImVec2(chatW, availHeight), false);
+			//TODO: PUT THE LETTER IN THE BAG
+
+			ImGui::BeginChild("ChatPane", ImVec2(chatW, availHeight), false, ImGuiChildFlags_AlwaysUseWindowPadding);
 			RenderChat();
 			ImGui::EndChild();
 
@@ -792,7 +794,7 @@ void TwitchBot::Render()
 		}
 		else
 		{
-			ImGui::BeginChild("ChatPane", ImGui::GetContentRegionAvail(), false);
+			ImGui::BeginChild("ChatPane", ImGui::GetContentRegionAvail(), false, ImGuiChildFlags_AlwaysUseWindowPadding);
 			RenderChat();
 			ImGui::EndChild();
 		}
@@ -872,8 +874,19 @@ void TwitchBot::RenderChat()
 			drawList->AddRectFilled(posMin, posMax, ImGui::ColorConvertFloat4ToU32(card->background));
 			if (card->accent.w > 0.0f)
 			{
-				drawList->AddRectFilled(posMin, ImVec2(posMin.x + 3.0f, posMax.y),
-					ImGui::ColorConvertFloat4ToU32(card->accent));
+				const float dpiScale = ImGui::GetWindowViewport()->DpiScale;
+				if (!msg.messageEffect.empty())
+				{
+					DrawEffectAccentBar(drawList, posMin, posMax, msg.messageEffect, card->accent, dpiScale);
+				}
+				else
+				{
+					drawList->AddRectFilled(
+						posMin,
+						ImVec2(posMin.x + 3.0f * dpiScale, posMax.y),
+						ImGui::ColorConvertFloat4ToU32(card->accent)
+					);
+				}
 			}
 		}
 
@@ -1998,6 +2011,21 @@ std::optional<ChatMessage> TwitchBot::ParseMsg(std::string_view raw)
 		msg.cardType = ChatCardType::Mention;
 	}
 
+	if (!msg.messageEffect.empty())
+	{
+		msg.cardType = ChatCardType::Bits;
+
+		std::string effectLabel = "Message Effect • " + FormatEffectName(msg.messageEffect);
+		if (msg.headerText.empty())
+		{
+			msg.headerText = std::move(effectLabel);
+		}
+		else
+		{
+			msg.headerText += " • " + effectLabel;
+		}
+	}
+
 	AutoModAction verdict = EvaluateMessage(msg);
 
 	if (verdict == AutoModAction::Ban)
@@ -2300,6 +2328,32 @@ void TwitchBot::ParseState(std::string_view raw, TwitchUser& user)
 	if (user.color.empty()) { user.color = "#FFFFFF"; }
 }
 
+std::string TwitchBot::FormatEffectName(std::string_view rawId)
+{
+	std::string out;
+	out.reserve(rawId.size());
+	bool capitalizeNext = true;
+
+	for (char ch : rawId)
+	{
+		if (ch == '-' || ch == '_')
+		{
+			out.push_back(' ');
+			capitalizeNext = true;
+		}
+		else if (capitalizeNext)
+		{
+			out.push_back(static_cast<char>(std::toupper(static_cast<unsigned char>(ch))));
+			capitalizeNext = false;
+		}
+		else
+		{
+			out.push_back(ch);
+		}
+	}
+	return out;
+}
+
 std::string TwitchBot::NormalizeForSpamCheck(std::string_view input)
 {
 	std::string out;
@@ -2422,6 +2476,72 @@ awaitable<void> TwitchBot::WriteLoop()
 	}
 }
 
+void TwitchBot::DrawEffectAccentBar(ImDrawList* drawList, ImVec2 posMin, ImVec2 posMax, std::string_view effectId, const ImVec4& baseAccent, float dpiScale)
+{
+	const float t = static_cast<float>(ImGui::GetTime());
+	const float wave = 0.5f + 0.5f * std::sin(t * 2.2f);
+	const float waveB = 0.5f + 0.5f * std::sin(t * 2.2f + 1.8f);
+	const float alpha = baseAccent.w;
+
+	ImVec4 topCol = baseAccent;
+	ImVec4 botCol = baseAccent;
+
+	if (effectId.find("rainbow") != std::string_view::npos)
+	{
+		float hTop = t * 0.18f;
+		float hBot = hTop + 0.22f;
+		topCol = HsvToRgba(hTop, 0.72f, 0.95f, alpha);
+		botCol = HsvToRgba(hBot, 0.72f, 0.95f, alpha);
+	}
+	else if (effectId == "simmer")
+	{
+		const ImVec4 ember(0.95f, 0.30f, 0.16f, alpha);
+		const ImVec4 gold(1.00f, 0.72f, 0.22f, alpha);
+		topCol = LerpColor(ember, gold, wave);
+		botCol = LerpColor(ember, gold, waveB);
+	}
+	else if (effectId == "cosmic-abyss")
+	{
+		const ImVec4 violet(0.58f, 0.32f, 0.96f, alpha);
+		const ImVec4 cyan(0.24f, 0.80f, 0.95f, alpha);
+		topCol = LerpColor(violet, cyan, wave);
+		botCol = LerpColor(violet, cyan, waveB);
+	}
+	else
+	{
+		float h = 0.0f, s = 0.0f, v = 0.0f;
+		ImGui::ColorConvertRGBtoHSV(baseAccent.x, baseAccent.y, baseAccent.z, h, s, v);
+		topCol = HsvToRgba(h + 0.04f * (wave - 0.5f), s, std::clamp(v + 0.12f * wave, 0.0f, 1.0f), alpha);
+		botCol = HsvToRgba(h - 0.04f * (waveB - 0.5f), s, std::clamp(v - 0.12f * (1.0f - waveB), 0.0f, 1.0f), alpha);
+	}
+
+	const ImU32 colTop = ImGui::ColorConvertFloat4ToU32(ImVec4(topCol.x, topCol.y, topCol.z, 1.0f));
+	const ImU32 colBot = ImGui::ColorConvertFloat4ToU32(ImVec4(botCol.x, botCol.y, botCol.z, 1.0f));
+
+	const float barWidth = 4.0f * dpiScale;
+	const float cardLeft = posMin.x + barWidth;
+
+	ImVec4 leftTop(topCol.x, topCol.y, topCol.z, 0.30f);
+	ImVec4 leftBot(botCol.x, botCol.y, botCol.z, 0.30f);
+	ImVec4 rightTop(topCol.x, topCol.y, topCol.z, 0.06f);
+	ImVec4 rightBot(botCol.x, botCol.y, botCol.z, 0.06f);
+
+	drawList->AddRectFilledMultiColor(
+		ImVec2(cardLeft, posMin.y),
+		posMax,
+		ImGui::ColorConvertFloat4ToU32(leftTop),
+		ImGui::ColorConvertFloat4ToU32(rightTop),
+		ImGui::ColorConvertFloat4ToU32(rightBot),
+		ImGui::ColorConvertFloat4ToU32(leftBot)
+	);
+
+	drawList->AddRectFilledMultiColor(
+		posMin,
+		ImVec2(cardLeft, posMax.y),
+		colTop, colTop, colBot, colBot
+	);
+}
+
 ImVec4 TwitchBot::HexToImvec4(const std::string& hex)
 {
 	if (hex.empty() || hex[0] != '#' || hex.length() != 7)
@@ -2451,4 +2571,22 @@ ImVec4 TwitchBot::HexToImvec4(const std::string& hex)
 	{
 		return ImVec4(1.0f, 1.0f, 1.0f, 1.0f);
 	}
+}
+
+ImVec4 TwitchBot::LerpColor(const ImVec4& a, const ImVec4& b, float t)
+{
+	return ImVec4(
+		a.x + (b.x - a.x) * t,
+		a.y + (b.y - a.y) * t,
+		a.z + (b.z - a.z) * t,
+		a.w + (b.w - a.w) * t
+	);
+}
+
+ImVec4 TwitchBot::HsvToRgba(float h, float s, float v, float a)
+{
+	h = h - std::floor(h);
+	float r = 0.0f, g = 0.0f, b = 0.0f;
+	ImGui::ColorConvertHSVtoRGB(h, s, v, r, g, b);
+	return ImVec4(r, g, b, a);
 }

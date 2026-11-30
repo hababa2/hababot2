@@ -104,33 +104,37 @@ void Events::ParseMessage(const std::string& rawJson)
 			}
 			else if (subType == "channel.bits.use")
 			{
-				std::string userName = event.contains("user_name") && !event["user_name"].is_null()
-					? event["user_name"].get<std::string>()
-					: "Anonymous";
+				std::string userName = JsonStr(event, "user_name", "Anonymous");
+				int bits = JsonInt(event, "bits", 0);
+				std::string useType = JsonStr(event, "type");
 
-				int bits = event.contains("bits") ? event["bits"].get<int>() : 0;
+				if (useType == "cheer") { return; }
 
-				std::string powerUpType = "";
-				if (event.contains("power_up_type") && !event["power_up_type"].is_null())
+				if (useType == "power_up")
 				{
-					powerUpType = event["power_up_type"].get<std::string>();
-				}
+					std::string powerUpType;
+					if (event.contains("power_up") && event["power_up"].is_object())
+					{
+						powerUpType = JsonStr(event["power_up"], "type");
+					}
 
-				if (powerUpType == "gigantify_an_emote")
-				{
-					alertMsg.text = userName + " gigantified an emote for " + std::to_string(bits) + " bits!";
+					if (powerUpType == "gigantify_an_emote" || powerUpType == "message_effect") { return; }
+					else if (powerUpType == "celebration")
+					{
+						alertMsg.text = userName + " triggered an on-screen celebration for " + std::to_string(bits) + " bits!";
+					}
+					else
+					{
+						alertMsg.text = userName + " used a Bits power-up for " + std::to_string(bits) + " bits!";
+					}
 				}
-				else if (powerUpType == "message_effect")
+				else if (useType == "combo")
 				{
-					alertMsg.text = userName + " used a message effect for " + std::to_string(bits) + " bits!";
-				}
-				else if (powerUpType == "celebration")
-				{
-					alertMsg.text = userName + " triggered a celebration for " + std::to_string(bits) + " bits!";
+					alertMsg.text = userName + " contributed " + std::to_string(bits) + " bits to a Combo!";
 				}
 				else
 				{
-					alertMsg.text = userName + " cheered " + std::to_string(bits) + " bits!";
+					alertMsg.text = userName + " used " + std::to_string(bits) + " bits!";
 				}
 
 				alertMsg.cardType = ChatCardType::Bits;

@@ -172,6 +172,7 @@ public:
 
 	static void BanUser(const std::string& targetUserId, int durationSeconds = 0, const std::string& reason = "Spam bot");
 	static void DeleteChatMessage(const std::string& messageId);
+
 private:
 	static void Start();
 
@@ -200,10 +201,15 @@ private:
 	static bool IsExactMention(const std::string& message);
 	static std::vector<EmotePlacement> ParseEmotes(const std::string& rawEmotes);
 	static void ParseState(std::string_view raw, TwitchUser& user);
+	static std::string FormatEffectName(std::string_view rawId);
 	static AutoModAction EvaluateMessage(ChatMessage& msg);
 	static std::string NormalizeForSpamCheck(std::string_view input);
 	static awaitable<void> WriteLoop();
+
+	static void DrawEffectAccentBar(ImDrawList* drawList, ImVec2 posMin, ImVec2 posMax, std::string_view effectId, const ImVec4& baseAccent, float dpiScale);
 	static ImVec4 HexToImvec4(const std::string& hex);
+	static ImVec4 HsvToRgba(float h, float s, float v, float a);
+	static ImVec4 LerpColor(const ImVec4& a, const ImVec4& b, float t);
 
 	static constexpr size_t MaxChatHistory = 200;
 

@@ -18,6 +18,7 @@
 #include <cstdlib>
 #include <filesystem>
 
+#include <wincrypt.h>
 #include <d3d11.h>
 
 std::mutex SongQueue::mtx;
@@ -31,6 +32,8 @@ std::chrono::steady_clock::time_point SongQueue::lastSongPollTime{};
 
 ID3D11ShaderResourceView* SongQueue::currentAlbumArt;
 ID3D11ShaderResourceView* SongQueue::defaultAlbumArt;
+std::string SongQueue::currentAlbumArtDataUri;
+std::string SongQueue::defaultAlbumArtDataUri;
 
 bool SongQueue::requestsEnabled = true;
 bool SongQueue::queueVisible = true;
@@ -592,12 +595,18 @@ void SongQueue::LoadDefaultAlbumArt()
 		defaultAlbumArt = nullptr;
 	}
 
+	defaultAlbumArtDataUri.clear();
 	std::error_code ec;
 	std::filesystem::path customArt = Paths::DataDir() / L"custom_default_album.img";
 	if (std::filesystem::exists(customArt, ec))
 	{
 		defaultAlbumArt = CreateSrvFromFile(Window::GetDevice(), Window::GetContext(), customArt);
-		if (defaultAlbumArt) { return; }
+		if (defaultAlbumArt)
+		{
+			defaultAlbumArtDataUri = EncodeFileToDataUri(customArt);
+			BroadcastTheme();
+			return;
+		}
 	}
 	else
 	{
@@ -605,12 +614,16 @@ void SongQueue::LoadDefaultAlbumArt()
 		if (embedded.data && embedded.size > 0)
 		{
 			defaultAlbumArt = CreateSrvFromMemory(Window::GetDevice(), Window::GetContext(), embedded.data, (int)embedded.size);
+			defaultAlbumArtDataUri = EncodeImageToDataUri(embedded.data, embedded.size);
 		}
 	}
+	
+	BroadcastTheme();
 }
 
 void SongQueue::ClearAlbumArt()
 {
+	currentAlbumArtDataUri.clear();
 	if (currentAlbumArt)
 	{
 		currentAlbumArt->Release();
@@ -636,7 +649,11 @@ void SongQueue::UpdateAlbumArt(std::string_view currentSongRaw)
 		if (std::filesystem::exists(artPath, ec))
 		{
 			currentAlbumArt = CreateSrvFromFile(Window::GetDevice(), Window::GetContext(), artPath);
-			if (currentAlbumArt) { break; }
+			if (currentAlbumArt)
+			{
+				currentAlbumArtDataUri = EncodeFileToDataUri(artPath);
+				BroadcastNowPlaying();
+			}
 		}
 	}
 }
@@ -674,6 +691,24 @@ void SongQueue::BroadcastQueue()
 	TwitchBot::SendToRelay(payload.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace));
 }
 
+void SongQueue::BroadcastTheme()
+{
+	const ThemeData& t = Theme::Current();
+	nlohmann::json payload = {
+		{ "action", "theme_update" },
+		{ "windowBg", ImVec4ToCssRgba(t.windowBg, Config::data.window.backgroundOpacity) },
+		{ "titleBar", ImVec4ToCssRgba(t.titleBar) },
+		{ "titleBarText", ImVec4ToCssRgba(t.titleBarText) },
+		{ "text", ImVec4ToCssRgba(t.text) },
+		{ "textMuted", ImVec4ToCssRgba(t.textMuted) },
+		{ "accent", ImVec4ToCssRgba(t.accent) },
+		{ "surface", ImVec4ToCssRgba(t.surface) },
+		{ "border", ImVec4ToCssRgba(t.border) },
+		{ "defaultAlbumArt", defaultAlbumArtDataUri }
+	};
+	TwitchBot::SendToRelay(payload.dump());
+}
+
 void SongQueue::BroadcastNowPlaying()
 {
 	nlohmann::json payload;
@@ -683,7 +718,8 @@ void SongQueue::BroadcastNowPlaying()
 			{ "action", "now_playing" },
 			{ "song", currentSongDisplay },
 			{ "requester", currentSongRequester },
-			{ "length", currentSongLengthMs }
+			{ "length", currentSongLengthMs },
+			{ "album_art", currentAlbumArtDataUri }
 		};
 	}
 
@@ -745,4 +781,55 @@ size_t SongQueue::QueueSize()
 bool SongQueue::RequestsEnabled()
 {
 	return requestsEnabled;
+}
+
+const char* SongQueue::DetectImageMime(const uint8_t* data, size_t size)
+{
+	if (size >= 8 && data[0] == 0x89 && data[1] == 'P' && data[2] == 'N' && data[3] == 'G') { return "image/png"; }
+	if (size >= 3 && data[0] == 0xFF && data[1] == 0xD8 && data[2] == 0xFF) { return "image/jpeg"; }
+	if (size >= 12 && std::memcmp(data, "RIFF", 4) == 0 && std::memcmp(data + 8, "WEBP", 4) == 0) { return "image/webp"; }
+	return "image/png";
+}
+
+std::string SongQueue::EncodeImageToDataUri(const void* data, size_t size)
+{
+	if (!data || size == 0 || size > 750 * 1024) { return ""; }
+
+	DWORD b64Len = 0;
+	const DWORD flags = CRYPT_STRING_BASE64 | CRYPT_STRING_NOCRLF;
+	if (!CryptBinaryToStringA(static_cast<const BYTE*>(data), static_cast<DWORD>(size), flags, nullptr, &b64Len) || b64Len == 0) { return ""; }
+
+	std::string b64(b64Len, '\0');
+	if (!CryptBinaryToStringA(static_cast<const BYTE*>(data), static_cast<DWORD>(size), flags, b64.data(), &b64Len)) { return ""; }
+	b64.resize(b64Len);
+
+	const char* mime = DetectImageMime(static_cast<const uint8_t*>(data), size);
+	return std::string("data:") + mime + ";base64," + b64;
+}
+
+std::string SongQueue::EncodeFileToDataUri(const std::filesystem::path& filepath)
+{
+	std::ifstream f(filepath, std::ios::binary | std::ios::ate);
+	if (!f.is_open()) { return ""; }
+
+	std::streamsize sz = f.tellg();
+	if (sz <= 0 || sz > 750 * 1024) { return ""; }
+
+	std::vector<uint8_t> buf(static_cast<size_t>(sz));
+	f.seekg(0, std::ios::beg);
+	if (!f.read(reinterpret_cast<char*>(buf.data()), sz)) { return ""; }
+
+	return EncodeImageToDataUri(buf.data(), buf.size());
+}
+
+std::string SongQueue::ImVec4ToCssRgba(const ImVec4& c, float alphaOverride)
+{
+	int r = static_cast<int>(std::clamp(c.x, 0.0f, 1.0f) * 255.0f + 0.5f);
+	int g = static_cast<int>(std::clamp(c.y, 0.0f, 1.0f) * 255.0f + 0.5f);
+	int b = static_cast<int>(std::clamp(c.z, 0.0f, 1.0f) * 255.0f + 0.5f);
+	float a = (alphaOverride >= 0.0f) ? std::clamp(alphaOverride, 0.0f, 1.0f) : std::clamp(c.w, 0.0f, 1.0f);
+
+	char buf[64];
+	snprintf(buf, sizeof(buf), "rgba(%d, %d, %d, %.3f)", r, g, b, a);
+	return std::string(buf);
 }

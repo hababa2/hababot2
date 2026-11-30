@@ -2,6 +2,7 @@
 
 #include "Config.hpp"
 #include "Paths.hpp"
+#include "SongQueue.hpp"
 
 #include <filesystem>
 #include <fstream>
@@ -455,6 +456,7 @@ bool Theme::SaveTheme(const ThemeData& t)
 	Config::data.themeName = t.name;
 	Config::Save();
 	SyncDraftFromActive();
+	SongQueue::BroadcastTheme();
 	return true;
 }
 
@@ -478,6 +480,7 @@ bool Theme::DeleteTheme(const std::string& themeName)
 	Config::data.themeName = themes[activeIndex].name;
 	Config::Save();
 	SyncDraftFromActive();
+	SongQueue::BroadcastTheme();
 	return true;
 }
 

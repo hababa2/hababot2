@@ -16,6 +16,8 @@ namespace http = beast::http;
 using asio::awaitable;
 using asio::use_awaitable;
 
+struct ImVec4;
+
 struct ID3D11Device;
 struct ID3D11DeviceContext;
 struct ID3D11ShaderResourceView;
@@ -46,6 +48,7 @@ public:
 
 	static void BroadcastState();
 	static void BroadcastQueue();
+	static void BroadcastTheme();
 	static void BroadcastNowPlaying();
 
 	static void AddToQueue(SongRequest&& request);
@@ -55,6 +58,11 @@ public:
 
 private:
 	static std::string FormatDuration(int64_t ms);
+
+	static const char* DetectImageMime(const uint8_t* data, size_t size);
+	static std::string EncodeImageToDataUri(const void* data, size_t size);
+	static std::string EncodeFileToDataUri(const std::filesystem::path& filepath);
+	static std::string ImVec4ToCssRgba(const ImVec4& c, float alphaOverride = -1.0f);
 
 	static std::mutex mtx;
 
@@ -67,6 +75,8 @@ private:
 
 	static ID3D11ShaderResourceView* currentAlbumArt;
 	static ID3D11ShaderResourceView* defaultAlbumArt;
+	static std::string currentAlbumArtDataUri;
+	static std::string defaultAlbumArtDataUri;
 
 	static bool requestsEnabled;
 	static bool queueVisible;

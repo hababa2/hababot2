@@ -161,6 +161,8 @@ asio::awaitable<void> TwitchBot::ConnectToRelay()
 					if (action == "get_songs")
 					{
 						SendToRelay(SongLibrary::GetPayload());
+						SongQueue::BroadcastTheme();
+						SongQueue::BroadcastState();
 						SongQueue::BroadcastQueue();
 						SongQueue::BroadcastNowPlaying();
 					}
@@ -1037,6 +1039,7 @@ void TwitchBot::RenderSettingsWindow()
 				}
 				if (ImGui::IsItemDeactivatedAfterEdit())
 				{
+					SongQueue::BroadcastTheme();
 					Config::Save();
 				}
 
@@ -1060,6 +1063,7 @@ void TwitchBot::RenderSettingsWindow()
 						{
 							Theme::SetActive(t.name);
 							Config::data.themeName = t.name;
+							SongQueue::BroadcastTheme();
 							Config::Save();
 						}
 						if (selected) { ImGui::SetItemDefaultFocus(); }
@@ -1071,6 +1075,7 @@ void TwitchBot::RenderSettingsWindow()
 				if (ImGui::Button("Reload Themes"))
 				{
 					Theme::ReloadThemes();
+					SongQueue::BroadcastTheme();
 				}
 
 				ImGui::Spacing();

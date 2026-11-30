@@ -149,6 +149,7 @@ awaitable<void> TwitchBot::Run()
 		asio::co_spawn(*ioc, ConnectToRelay(), asio::detached);
 		SyncEarlyBirdCount();
 		FetchCheermotes();
+		Emotes::LoadThirdPartyEmotesAsync(OAuth::BroadcasterId());
 
 		asio::ip::tcp::resolver resolver(*ioc);
 
@@ -2075,13 +2076,30 @@ void TwitchBot::AppendTextWithEmojis(std::vector<ChatSegment>& segments, const s
 
 	while (i < text.length())
 	{
-		if (hasBits && (i == 0 || text[i - 1] == ' '))
+		if (i == 0 || text[i - 1] == ' ')
 		{
 			size_t wordEnd = text.find(' ', i);
 			if (wordEnd == std::string::npos) { wordEnd = text.length(); }
 
 			std::string_view word(text.data() + i, wordEnd - i);
-			if (std::optional<CheerSegment> cheerSeg = TryParseCheermote(word))
+
+			if (hasBits)
+			{
+				if (std::optional<CheerSegment> cheerSeg = TryParseCheermote(word))
+				{
+					if (!currentText.empty())
+					{
+						segments.push_back(TextSegment{ currentText });
+						currentText.clear();
+					}
+
+					segments.push_back(std::move(cheerSeg.value()));
+					i = wordEnd;
+					continue;
+				}
+			}
+
+			if (std::optional<std::string> thirdPartyUrl = Emotes::FindThirdPartyEmote(word))
 			{
 				if (!currentText.empty())
 				{
@@ -2089,7 +2107,7 @@ void TwitchBot::AppendTextWithEmojis(std::vector<ChatSegment>& segments, const s
 					currentText.clear();
 				}
 
-				segments.push_back(std::move(cheerSeg.value()));
+				segments.push_back(EmoteSegment{ std::move(*thirdPartyUrl) });
 				i = wordEnd;
 				continue;
 			}

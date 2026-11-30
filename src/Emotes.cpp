@@ -23,6 +23,9 @@ std::unordered_map<std::string, EmoteTexture> Emotes::cache;
 std::mutex Emotes::mutex;
 ID3D11Device* Emotes::device;
 
+std::unordered_map<std::string, std::string> Emotes::thirdPartyEmotes;
+std::mutex Emotes::thirdPartyMutex;
+
 void Emotes::Initialize(ID3D11Device* device_)
 {
 	device = device_;
@@ -85,6 +88,15 @@ ID3D11ShaderResourceView* Emotes::GetEmote(const std::string& emoteId, bool isJu
 				std::lock_guard<std::mutex> innerLock(mutex);
 				cache[cacheKey] = newEmote;
 			}
+			else
+			{
+				std::cerr << "[Emotes] WIC decode failed for " << url
+					<< " (Content-Type: " << r.header["content-type"] << ")\n";
+			}
+		}
+		else
+		{
+			std::cerr << "[Emotes] HTTP " << r.status_code << " for " << url << "\n";
 		}
 
 		CoUninitialize();
@@ -295,4 +307,226 @@ bool Emotes::LoadEmoteFromMemory(const unsigned char* buffer, size_t bufferLengt
 	}
 
 	return !outEmote.frames.empty();
+}
+
+void Emotes::LoadThirdPartyEmotesAsync(const std::string& broadcasterId)
+{
+	std::thread([broadcasterId]() {
+		std::unordered_map<std::string, std::string> loaded;
+
+		try { LoadFFZ(broadcasterId, loaded); }
+		catch (const std::exception& e) { std::cerr << "[Emotes] FFZ error: " << e.what() << "\n"; }
+		size_t afterFfz = loaded.size();
+
+		try { LoadBTTV(broadcasterId, loaded); }
+		catch (const std::exception& e) { std::cerr << "[Emotes] BTTV error: " << e.what() << "\n"; }
+		size_t afterBttv = loaded.size();
+
+		try { Load7TV(broadcasterId, loaded); }
+		catch (const std::exception& e) { std::cerr << "[Emotes] 7TV error: " << e.what() << "\n"; }
+
+		std::cout << "[Emotes] Loaded (FFZ: " << afterFfz
+			<< ", +BTTV: " << (afterBttv - afterFfz)
+			<< ", +7TV: " << (loaded.size() - afterBttv)
+			<< ", broadcasterId=" << broadcasterId << ")\n";
+
+		{
+			std::lock_guard<std::mutex> lock(thirdPartyMutex);
+			thirdPartyEmotes = std::move(loaded);
+		}
+
+		std::cout << "[Emotes] Loaded " << thirdPartyEmotes.size() << " third-party emotes.\n";
+	}).detach();
+}
+
+std::optional<std::string> Emotes::FindThirdPartyEmote(std::string_view code)
+{
+	std::lock_guard<std::mutex> lock(thirdPartyMutex);
+	auto it = thirdPartyEmotes.find(std::string(code));
+	if (it != thirdPartyEmotes.end())
+	{
+		return it->second;
+	}
+	return std::nullopt;
+}
+
+void Emotes::Parse7TVEmotesArray(const nlohmann::json& emotes, std::unordered_map<std::string, std::string>& out)
+{
+	if (!emotes.is_array()) { return; }
+
+	for (const auto& item : emotes)
+	{
+		std::string name = item.value("name", "");
+		if (name.empty() || !item.contains("data") || !item["data"].is_object()) { continue; }
+
+		const auto& data = item["data"];
+		if (!data.contains("host") || !data["host"].is_object()) { continue; }
+
+		std::string hostUrl = EnsureHttps(data["host"].value("url", ""));
+		if (hostUrl.empty()) { continue; }
+
+		bool animated = data.value("animated", false);
+		const char* preferredFmt = animated ? "GIF" : "PNG";
+		std::string chosenFile;
+
+		if (data["host"].contains("files") && data["host"]["files"].is_array())
+		{
+			for (const auto& f : data["host"]["files"])
+			{
+				std::string fmt = f.value("format", "");
+				std::string fname = f.value("name", "");
+				if (fmt != preferredFmt) { continue; }
+
+				if (fname.starts_with("2x.")) { chosenFile = fname; break; }
+				if (chosenFile.empty()) { chosenFile = fname; }
+			}
+		}
+
+		if (chosenFile.empty())
+		{
+			chosenFile = animated ? "2x.gif" : "2x.png";
+		}
+
+		out[name] = hostUrl + "/" + chosenFile;
+	}
+}
+
+void Emotes::Load7TV(const std::string& broadcasterId, std::unordered_map<std::string, std::string>& out)
+{
+	cpr::Response globalRes = cpr::Get(cpr::Url{ "https://7tv.io/v3/emote-sets/global" });
+	if (globalRes.status_code == 200)
+	{
+		auto j = nlohmann::json::parse(globalRes.text, nullptr, false);
+		if (!j.is_discarded() && j.contains("emotes"))
+		{
+			Parse7TVEmotesArray(j["emotes"], out);
+		}
+	}
+
+	if (broadcasterId.empty()) { return; }
+	cpr::Response userRes = cpr::Get(cpr::Url{ "https://7tv.io/v3/users/twitch/" + broadcasterId });
+	if (userRes.status_code != 200) { return; }
+
+	auto userJson = nlohmann::json::parse(userRes.text, nullptr, false);
+	if (userJson.is_discarded()) { return; }
+
+	if (userJson.contains("emote_set") && userJson["emote_set"].is_object() &&
+		userJson["emote_set"].contains("emotes"))
+	{
+		Parse7TVEmotesArray(userJson["emote_set"]["emotes"], out);
+		return;
+	}
+
+	std::string setId = JsonString(userJson, "emote_set_id");
+	if (setId.empty() && userJson.contains("emote_set") && userJson["emote_set"].is_object())
+	{
+		setId = JsonString(userJson["emote_set"], "id");
+	}
+	if (setId.empty()) { return; }
+
+	cpr::Response setRes = cpr::Get(cpr::Url{ "https://7tv.io/v3/emote-sets/" + setId });
+	if (setRes.status_code == 200)
+	{
+		auto setJson = nlohmann::json::parse(setRes.text, nullptr, false);
+		if (!setJson.is_discarded() && setJson.contains("emotes"))
+		{
+			Parse7TVEmotesArray(setJson["emotes"], out);
+		}
+	}
+}
+
+void Emotes::ParseBTTVArray(const nlohmann::json& arr, std::unordered_map<std::string, std::string>& out)
+{
+	if (!arr.is_array()) { return; }
+
+	for (const auto& item : arr)
+	{
+		std::string id = item.value("id", "");
+		std::string code = item.value("code", "");
+		if (id.empty() || code.empty()) { continue; }
+
+		bool animated = item.value("animated", false) || (item.value("imageType", "") == "gif");
+		out[code] = "https://cdn.betterttv.net/emote/" + id + (animated ? "/2x.gif" : "/2x.png");
+	}
+}
+
+void Emotes::LoadBTTV(const std::string& broadcasterId, std::unordered_map<std::string, std::string>& out)
+{
+	cpr::Response globalRes = cpr::Get(cpr::Url{ "https://api.betterttv.net/3/cached/emotes/global" });
+	if (globalRes.status_code == 200)
+	{
+		auto j = nlohmann::json::parse(globalRes.text, nullptr, false);
+		if (!j.is_discarded()) { ParseBTTVArray(j, out); }
+	}
+
+	if (broadcasterId.empty()) { return; }
+	cpr::Response userRes = cpr::Get(cpr::Url{ "https://api.betterttv.net/3/cached/users/twitch/" + broadcasterId });
+	if (userRes.status_code == 200)
+	{
+		auto j = nlohmann::json::parse(userRes.text, nullptr, false);
+		if (!j.is_discarded())
+		{
+			if (j.contains("channelEmotes")) { ParseBTTVArray(j["channelEmotes"], out); }
+			if (j.contains("sharedEmotes")) { ParseBTTVArray(j["sharedEmotes"], out); }
+		}
+	}
+}
+
+void Emotes::ParseFFZSets(const nlohmann::json& sets, std::unordered_map<std::string, std::string>& out)
+{
+	if (!sets.is_object()) { return; }
+
+	for (const auto& [setId, setObj] : sets.items())
+	{
+		if (!setObj.contains("emoticons") || !setObj["emoticons"].is_array()) { continue; }
+
+		for (const auto& item : setObj["emoticons"])
+		{
+			std::string name = item.value("name", "");
+			if (name.empty() || !item.contains("urls") || !item["urls"].is_object()) { continue; }
+
+			const auto& urls = item["urls"];
+			std::string url = urls.value("2", "");
+			if (url.empty()) { url = urls.value("1", ""); }
+			if (!url.empty())
+			{
+				out[name] = EnsureHttps(url);
+			}
+		}
+	}
+}
+
+void Emotes::LoadFFZ(const std::string& broadcasterId, std::unordered_map<std::string, std::string>& out)
+{
+	cpr::Response globalRes = cpr::Get(cpr::Url{ "https://api.frankerfacez.com/v1/set/global" });
+	if (globalRes.status_code == 200)
+	{
+		auto j = nlohmann::json::parse(globalRes.text, nullptr, false);
+		if (!j.is_discarded() && j.contains("sets")) { ParseFFZSets(j["sets"], out); }
+	}
+
+	if (broadcasterId.empty()) { return; }
+	cpr::Response roomRes = cpr::Get(cpr::Url{ "https://api.frankerfacez.com/v1/room/id/" + broadcasterId });
+	if (roomRes.status_code == 200)
+	{
+		auto j = nlohmann::json::parse(roomRes.text, nullptr, false);
+		if (!j.is_discarded() && j.contains("sets")) { ParseFFZSets(j["sets"], out); }
+	}
+}
+
+std::string Emotes::EnsureHttps(std::string url)
+{
+	if (url.starts_with("//")) { return "https:" + url; }
+	return url;
+}
+
+std::string Emotes::JsonString(const nlohmann::json& obj, const char* key)
+{
+	if (!obj.is_object()) { return ""; }
+	auto it = obj.find(key);
+	if (it != obj.end() && it->is_string())
+	{
+		return it->get<std::string>();
+	}
+	return "";
 }

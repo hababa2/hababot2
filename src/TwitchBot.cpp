@@ -556,7 +556,7 @@ void TwitchBot::Render()
 	ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 0.0f);
 	ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0.0f, 0.0f));
 
-	if (needsOnboarding)
+	if (!needsOnboarding)
 	{
 		ImGui::SetCursorPos(ImVec2(winWidth - btnWidth * 4.0f, 0.0f));
 		if (ImGui::Button("\xE2\x9A\x99##Settings", ImVec2(btnWidth, titleBarHeight)))

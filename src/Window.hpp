@@ -33,6 +33,7 @@ public:
 	static void SetAlwaysOnTop(bool enabled);
 	static void SetRenderCallback(std::function<void()> callback);
 	static void EnableNativeTitleBarDrag(void* platformHandle);
+	static void SetTitleBarExtraWidth(int extraPx);
 	static void MinimizeWindow(void* platformHandle);
 	static void BringToFront();
 
@@ -64,6 +65,7 @@ private:
 	static unsigned int virtualScreenWidth;
 	static unsigned int virtualScreenHeight;
 	static unsigned long style;
+	static int titleBarExtraWidth;
 
 	static HINSTANCE__* instance;
 	static HWND__* hWnd;

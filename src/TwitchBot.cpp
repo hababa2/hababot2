@@ -558,6 +558,87 @@ void TwitchBot::Render()
 
 	if (!needsOnboarding)
 	{
+		int pillHitWidth = 0;
+		const UpdateState updateState = Updater::State();
+		const bool showUpdatePill = (updateState == UpdateState::Available || updateState == UpdateState::Downloading);
+
+		if (showUpdatePill)
+		{
+			std::string pillLabel = (updateState == UpdateState::Downloading)
+				? ("Updating " + std::to_string(Updater::DownloadProgress()) + "%")
+				: "Update in Settings";
+
+			ImGui::PushFont(headerFont);
+
+			const float pillHeight = 22.0f * dpiScale;
+			const float padX = 10.0f * dpiScale;
+			const float gapRight = 8.0f * dpiScale;
+			const float pillWidth = ImGui::CalcTextSize(pillLabel.c_str()).x + padX * 2.0f;
+
+			const float rightEdge = winWidth - btnWidth * 4.0f - gapRight;
+			const float pillX = rightEdge - pillWidth;
+			const float titleRightEdge = 12.0f * dpiScale + ImGui::CalcTextSize("Hababot2").x + 12.0f * dpiScale;
+
+			if (pillX > titleRightEdge)
+			{
+				const float pillY = (titleBarHeight - pillHeight) * 0.5f;
+				ImGui::SetCursorPos(ImVec2(pillX, pillY));
+
+				ImVec4 pillBg = t.accent;
+				pillBg.w = (updateState == UpdateState::Downloading) ? 0.65f : 0.90f;
+				ImVec4 pillHover(
+					std::min(1.0f, t.accent.x + 0.08f),
+					std::min(1.0f, t.accent.y + 0.08f),
+					std::min(1.0f, t.accent.z + 0.08f),
+					1.0f
+				);
+				ImVec4 pillActive(
+					std::max(0.0f, t.accent.x - 0.08f),
+					std::max(0.0f, t.accent.y - 0.08f),
+					std::max(0.0f, t.accent.z - 0.08f),
+					1.0f
+				);
+
+				ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, pillHeight * 0.5f);
+				ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(padX, 0.0f));
+				ImGui::PushStyleColor(ImGuiCol_Button, pillBg);
+				ImGui::PushStyleColor(ImGuiCol_ButtonHovered, pillHover);
+				ImGui::PushStyleColor(ImGuiCol_ButtonActive, pillActive);
+				ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
+
+				if (ImGui::Button((pillLabel + "##UpdatePill").c_str(), ImVec2(pillWidth, pillHeight)))
+				{
+					showSettings = true;
+					ImGui::OpenPopup("Settings");
+				}
+
+				ImGui::PopStyleColor(4);
+				ImGui::PopStyleVar(2);
+
+				if (ImGui::IsItemHovered())
+				{
+					ImGui::PushStyleColor(ImGuiCol_Text, t.text);
+					if (updateState == UpdateState::Available)
+					{
+						ImGui::SetTooltip("Hababot2 %s is available — click to open Settings and update",
+							Updater::AvailableVersion().c_str());
+					}
+					else
+					{
+						ImGui::SetTooltip("Downloading Hababot2 %s (%d%%)",
+							Updater::AvailableVersion().c_str(), Updater::DownloadProgress());
+					}
+					ImGui::PopStyleColor();
+				}
+
+				pillHitWidth = static_cast<int>(std::ceil(pillWidth + gapRight));
+			}
+
+			ImGui::PopFont();
+		}
+
+		Window::SetTitleBarExtraWidth(pillHitWidth);
+
 		ImGui::SetCursorPos(ImVec2(winWidth - btnWidth * 4.0f, 0.0f));
 		if (ImGui::Button("\xE2\x9A\x99##Settings", ImVec2(btnWidth, titleBarHeight)))
 		{

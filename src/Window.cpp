@@ -43,6 +43,7 @@ unsigned int Window::screenHeight;
 unsigned int Window::virtualScreenWidth;
 unsigned int Window::virtualScreenHeight;
 unsigned long Window::style;
+int Window::titleBarExtraWidth = 0;
 
 HINSTANCE__* Window::instance;
 HWND__* Window::hWnd;
@@ -361,6 +362,11 @@ void Window::EnableNativeTitleBarDrag(void* platformHandle)
 	}
 }
 
+void Window::SetTitleBarExtraWidth(int extraPx)
+{
+	titleBarExtraWidth = max(0, extraPx);
+}
+
 void Window::MinimizeWindow(void* platformHandle)
 {
 	HWND targetHwnd = static_cast<HWND>(platformHandle);
@@ -621,7 +627,7 @@ LRESULT __stdcall Window::WindowsMessageProc(HWND hWnd, UINT msg, WPARAM wParam,
 		ScreenToClient(hWnd, &clientPt);
 
 		const int titleBarHeight = static_cast<int>(std::lround(32.0f * dpiScale));
-		const int titleBarButtonsWidth = static_cast<int>(std::lround(160.0f * dpiScale));
+		const int titleBarButtonsWidth = static_cast<int>(std::lround(160.0f * dpiScale)) + titleBarExtraWidth;
 
 		if (clientPt.y >= 0 && clientPt.y < titleBarHeight)
 		{

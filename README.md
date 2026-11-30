@@ -9,10 +9,12 @@ A twitch bot, chat viewer, and song queue/request manager
 - [ ] Linux support
 - [x] Auto updates
 - [x] Theme editor
-- [ ] Better/clearer onboarding
-- [ ] Web sources for queue/now playing
+- [x] Better/clearer onboarding
+- [x] Web sources for queue/now playing
 - [ ] Random song sort/selection
-- [ ] Set request limit
+- [x] Set request limit
+- [ ] Homepage makeover
+- [ ] 7tv emote support
 
 ## Known Bugs
 currently no major bugs are known🤞

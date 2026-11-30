@@ -83,7 +83,7 @@ public:
 
 private:
 	static void RenderPathEditor();
-	static void OnboardingPopup();
+	static void RenderOnboarding();
 
 	static std::mutex mtx;
 

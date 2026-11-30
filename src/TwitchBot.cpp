@@ -25,9 +25,9 @@
 #include <fstream>
 #include <filesystem>
 
+bool TwitchBot::botStarted = false;
 bool TwitchBot::isRunning = true;
 bool TwitchBot::showSettings = false;
-bool TwitchBot::showOnboarding = false;
 bool TwitchBot::showCommandManager = false;
 bool TwitchBot::relayWriteInProgress = false;
 std::atomic<bool> TwitchBot::relayConnected{ false };
@@ -54,6 +54,9 @@ RaidTrackerState TwitchBot::activeRaid;
 HypeTrainState TwitchBot::hypeTrain;
 
 int TwitchBot::earlyBirdCount;
+
+std::string TwitchBot::lastCopiedId;
+double TwitchBot::copiedFeedbackUntil = 0.0;
 
 void TwitchBot::Initialize(asio::io_context& ioc_, asio::ssl::context& ctx_)
 {
@@ -86,6 +89,163 @@ void TwitchBot::LoadFonts()
 
 	ImGuiStyle& style = ImGui::GetStyle();
 	style.ItemSpacing = ImVec2(2.0f, 5.0f);;
+}
+
+ImFont* TwitchBot::LoadFontWithFallbacks(ImGuiIO& io, int resourceId, float sizePx)
+{
+	EmbeddedResource res = Paths::LoadEmbeddedResource(resourceId);
+	if (!res.data || res.size == 0) { return nullptr; }
+
+	ImFontConfig fontConfig;
+	fontConfig.OversampleH = 3;
+	fontConfig.OversampleV = 1;
+	fontConfig.FontDataOwnedByAtlas = false;
+
+	ImFont* loaded = io.Fonts->AddFontFromMemoryTTF(
+		const_cast<void*>(res.data), static_cast<int>(res.size), sizePx, &fontConfig);
+	if (!loaded) { return nullptr; }
+
+	auto mergeIfExists = [&](const char* fallbackPath, float scale = 1.0f) {
+		std::error_code ec;
+		if (!std::filesystem::exists(fallbackPath, ec)) { return; }
+
+		ImFontConfig cfg;
+		cfg.MergeMode = true;
+		cfg.PixelSnapH = true;
+		cfg.OversampleH = 1;
+		cfg.OversampleV = 1;
+		io.Fonts->AddFontFromFileTTF(fallbackPath, sizePx * scale, &cfg);
+	};
+
+	mergeIfExists("C:/Windows/Fonts/seguisym.ttf");
+
+	if (std::filesystem::exists("C:/Windows/Fonts/YuGothM.ttc"))
+	{
+		mergeIfExists("C:/Windows/Fonts/YuGothM.ttc");
+	}
+	else
+	{
+		mergeIfExists("C:/Windows/Fonts/msgothic.ttc");
+	}
+
+	mergeIfExists("C:/Windows/Fonts/malgun.ttf");
+
+	return loaded;
+}
+
+void TwitchBot::Start()
+{
+	if (botStarted) { return; }
+	botStarted = true;
+
+	asio::co_spawn(*ioc, TwitchBot::Run(), asio::detached);
+	asio::co_spawn(*ioc, Events::Run(), asio::detached);
+}
+
+awaitable<void> TwitchBot::Run()
+{
+	try
+	{
+		asio::co_spawn(*ioc, ConnectToRelay(), asio::detached);
+		SyncEarlyBirdCount();
+		FetchCheermotes();
+
+		asio::ip::tcp::resolver resolver(*ioc);
+
+		auto const results = co_await resolver.async_resolve("irc-ws.chat.twitch.tv", "443", use_awaitable);
+		co_await asio::async_connect(beast::get_lowest_layer(*ws), results, use_awaitable);
+
+		if (!SSL_set_tlsext_host_name(ws->next_layer().native_handle(), "irc-ws.chat.twitch.tv"))
+		{
+			throw std::runtime_error("Failed to set SNI Hostname");
+		}
+
+		co_await ws->next_layer().async_handshake(asio::ssl::stream_base::client, use_awaitable);
+		co_await ws->async_handshake("irc-ws.chat.twitch.tv:443", "/", use_awaitable);
+
+		ws->text(true);
+
+		std::string capReq = "CAP REQ :twitch.tv/tags twitch.tv/commands\r\n";
+		co_await ws->async_write(asio::buffer(capReq), use_awaitable);
+
+		std::string passCmd = "PASS oauth:" + OAuth::AccessToken() + "\r\n";
+		co_await ws->async_write(asio::buffer(passCmd), use_awaitable);
+
+		std::string nickCmd = "NICK " + OAuth::ChannelName() + "\r\n";
+		co_await ws->async_write(asio::buffer(nickCmd), use_awaitable);
+
+		std::string joinCmd = "JOIN #" + OAuth::ChannelName() + "\r\n";
+		co_await ws->async_write(asio::buffer(joinCmd), use_awaitable);
+
+		beast::flat_buffer buffer;
+		while (true)
+		{
+			co_await ws->async_read(buffer, use_awaitable);
+			std::string_view msg(static_cast<const char*>(buffer.data().data()), buffer.size());
+
+			if (msg.starts_with("PING"))
+			{
+				asio::post(*ioc, []() {
+					bool writeInProgress = !writeQueue.empty();
+					writeQueue.push("PONG :tmi.twitch.tv\r\n");
+					if (!writeInProgress) { asio::co_spawn(*ioc, WriteLoop(), asio::detached); }
+				});
+			}
+			else if (msg.find("PRIVMSG") != std::string_view::npos)
+			{
+				if (std::optional<ChatMessage> parsed = ParseMsg(msg))
+				{
+					chatQueue.Push(std::move(parsed.value()));
+				}
+			}
+			else if (msg.find("USERSTATE") != std::string_view::npos || msg.find("GLOBALUSERSTATE") != std::string_view::npos)
+			{
+				std::lock_guard<std::mutex> lock(mtx);
+
+				if (msg.find("display-name=" + OAuth::ChannelName()))
+				{
+					ParseState(msg, bot);
+				}
+			}
+			else if (msg.find("CLEARMSG") != std::string_view::npos)
+			{
+				ChatMessage deleteCmd;
+				deleteCmd.action = ChatQueueAction::DeleteMessage;
+
+				size_t idIndex = msg.find("target-msg-id");
+				idIndex = msg.find('=', idIndex) + 1;
+
+				deleteCmd.targetMsgId = msg.substr(idIndex, msg.find(';', idIndex) - idIndex);
+
+				chatQueue.Push(deleteCmd);
+			}
+			else if (msg.find("CLEARCHAT") != std::string_view::npos)
+			{
+				ChatMessage clearCmd;
+
+				size_t idIndex = msg.find("target-user-id");
+				idIndex = msg.find('=', idIndex) + 1;
+
+				if (idIndex != std::string_view::npos)
+				{
+					clearCmd.action = ChatQueueAction::DeleteUser;
+					clearCmd.targetUserId = msg.substr(idIndex, msg.find(';', idIndex) - idIndex);
+				}
+				else
+				{
+					clearCmd.action = ChatQueueAction::ClearAll;
+				}
+
+				chatQueue.Push(clearCmd);
+			}
+
+			buffer.consume(buffer.size());
+		}
+	}
+	catch (std::exception const& e)
+	{
+		std::cerr << "\n>>> Network Error: " << e.what() << std::endl;
+	}
 }
 
 asio::awaitable<void> TwitchBot::ConnectToRelay()
@@ -301,161 +461,10 @@ asio::awaitable<void> TwitchBot::RelayWriteLoop()
 	relayWriteInProgress = false;
 }
 
-ImFont* TwitchBot::LoadFontWithFallbacks(ImGuiIO& io, int resourceId, float sizePx)
-{
-	EmbeddedResource res = Paths::LoadEmbeddedResource(resourceId);
-	if (!res.data || res.size == 0) { return nullptr; }
-
-	ImFontConfig fontConfig;
-	fontConfig.OversampleH = 3;
-	fontConfig.OversampleV = 1;
-	fontConfig.FontDataOwnedByAtlas = false;
-
-	ImFont* loaded = io.Fonts->AddFontFromMemoryTTF(
-		const_cast<void*>(res.data), static_cast<int>(res.size), sizePx, &fontConfig);
-	if (!loaded) { return nullptr; }
-
-	auto mergeIfExists = [&](const char* fallbackPath, float scale = 1.0f) {
-		std::error_code ec;
-		if (!std::filesystem::exists(fallbackPath, ec)) { return; }
-
-		ImFontConfig cfg;
-		cfg.MergeMode = true;
-		cfg.PixelSnapH = true;
-		cfg.OversampleH = 1;
-		cfg.OversampleV = 1;
-		io.Fonts->AddFontFromFileTTF(fallbackPath, sizePx * scale, &cfg);
-	};
-
-	mergeIfExists("C:/Windows/Fonts/seguisym.ttf");
-
-	if (std::filesystem::exists("C:/Windows/Fonts/YuGothM.ttc"))
-	{
-		mergeIfExists("C:/Windows/Fonts/YuGothM.ttc");
-	}
-	else
-	{
-		mergeIfExists("C:/Windows/Fonts/msgothic.ttc");
-	}
-
-	mergeIfExists("C:/Windows/Fonts/malgun.ttf");
-
-	return loaded;
-}
-
-awaitable<void> TwitchBot::Run()
-{
-	try
-	{
-		if (!OAuth::Authenticate())
-		{
-			throw std::runtime_error("Failed to authenticate");
-		}
-
-		asio::co_spawn(*ioc, ConnectToRelay(), asio::detached);
-		SyncEarlyBirdCount();
-		FetchCheermotes();
-
-		asio::ip::tcp::resolver resolver(*ioc);
-
-		auto const results = co_await resolver.async_resolve("irc-ws.chat.twitch.tv", "443", use_awaitable);
-		co_await asio::async_connect(beast::get_lowest_layer(*ws), results, use_awaitable);
-
-		if (!SSL_set_tlsext_host_name(ws->next_layer().native_handle(), "irc-ws.chat.twitch.tv"))
-		{
-			throw std::runtime_error("Failed to set SNI Hostname");
-		}
-
-		co_await ws->next_layer().async_handshake(asio::ssl::stream_base::client, use_awaitable);
-		co_await ws->async_handshake("irc-ws.chat.twitch.tv:443", "/", use_awaitable);
-
-		ws->text(true);
-
-		std::string capReq = "CAP REQ :twitch.tv/tags twitch.tv/commands\r\n";
-		co_await ws->async_write(asio::buffer(capReq), use_awaitable);
-
-		std::string passCmd = "PASS oauth:" + OAuth::AccessToken() + "\r\n";
-		co_await ws->async_write(asio::buffer(passCmd), use_awaitable);
-
-		std::string nickCmd = "NICK " + OAuth::ChannelName() + "\r\n";
-		co_await ws->async_write(asio::buffer(nickCmd), use_awaitable);
-
-		std::string joinCmd = "JOIN #" + OAuth::ChannelName() + "\r\n";
-		co_await ws->async_write(asio::buffer(joinCmd), use_awaitable);
-
-		beast::flat_buffer buffer;
-		while (true)
-		{
-			co_await ws->async_read(buffer, use_awaitable);
-			std::string_view msg(static_cast<const char*>(buffer.data().data()), buffer.size());
-
-			if (msg.starts_with("PING"))
-			{
-				asio::post(*ioc, []() {
-					bool writeInProgress = !writeQueue.empty();
-					writeQueue.push("PONG :tmi.twitch.tv\r\n");
-					if (!writeInProgress) { asio::co_spawn(*ioc, WriteLoop(), asio::detached); }
-				});
-			}
-			else if (msg.find("PRIVMSG") != std::string_view::npos)
-			{
-				if (std::optional<ChatMessage> parsed = ParseMsg(msg))
-				{
-					chatQueue.Push(std::move(parsed.value()));
-				}
-			}
-			else if (msg.find("USERSTATE") != std::string_view::npos || msg.find("GLOBALUSERSTATE") != std::string_view::npos)
-			{
-				std::lock_guard<std::mutex> lock(mtx);
-
-				if (msg.find("display-name=" + OAuth::ChannelName()))
-				{
-					ParseState(msg, bot);
-				}
-			}
-			else if (msg.find("CLEARMSG") != std::string_view::npos)
-			{
-				ChatMessage deleteCmd;
-				deleteCmd.action = ChatQueueAction::DeleteMessage;
-
-				size_t idIndex = msg.find("target-msg-id");
-				idIndex = msg.find('=', idIndex) + 1;
-
-				deleteCmd.targetMsgId = msg.substr(idIndex, msg.find(';', idIndex) - idIndex);
-
-				chatQueue.Push(deleteCmd);
-			}
-			else if (msg.find("CLEARCHAT") != std::string_view::npos)
-			{
-				ChatMessage clearCmd;
-
-				size_t idIndex = msg.find("target-user-id");
-				idIndex = msg.find('=', idIndex) + 1;
-
-				if (idIndex != std::string_view::npos)
-				{
-					clearCmd.action = ChatQueueAction::DeleteUser;
-					clearCmd.targetUserId = msg.substr(idIndex, msg.find(';', idIndex) - idIndex);
-				}
-				else
-				{
-					clearCmd.action = ChatQueueAction::ClearAll;
-				}
-
-				chatQueue.Push(clearCmd);
-			}
-
-			buffer.consume(buffer.size());
-		}
-	}
-	catch (std::exception const& e)
-	{
-		std::cerr << "\n>>> Network Error: " << e.what() << std::endl;
-	}
-}
-
 void TwitchBot::Render()
 {
+	const bool needsOnboarding = (OAuth::authState.load() != AuthState::Connected) || !Config::data.setupComplete;
+
 	while (!chatQueue.Empty())
 	{
 		if (std::optional<ChatMessage> msgOpt = chatQueue.TryPop())
@@ -547,20 +556,23 @@ void TwitchBot::Render()
 	ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 0.0f);
 	ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0.0f, 0.0f));
 
-	ImGui::SetCursorPos(ImVec2(winWidth - btnWidth * 4.0f, 0.0f));
-	if (ImGui::Button("\xE2\x9A\x99##Settings", ImVec2(btnWidth, titleBarHeight)))
+	if (needsOnboarding)
 	{
-		showSettings = true;
-		ImGui::OpenPopup("Settings");
-	}
+		ImGui::SetCursorPos(ImVec2(winWidth - btnWidth * 4.0f, 0.0f));
+		if (ImGui::Button("\xE2\x9A\x99##Settings", ImVec2(btnWidth, titleBarHeight)))
+		{
+			showSettings = true;
+			ImGui::OpenPopup("Settings");
+		}
 
-	if (ImGui::IsItemHovered())
-	{
-		ImGui::PushFont(TwitchBot::headerFont);
-		ImGui::PushStyleColor(ImGuiCol_Text, t.text);
-		ImGui::SetTooltip("Settings");
-		ImGui::PopStyleColor();
-		ImGui::PopFont();
+		if (ImGui::IsItemHovered())
+		{
+			ImGui::PushFont(TwitchBot::headerFont);
+			ImGui::PushStyleColor(ImGuiCol_Text, t.text);
+			ImGui::SetTooltip("Settings");
+			ImGui::PopStyleColor();
+			ImGui::PopFont();
+		}
 	}
 
 	bool pinned = Config::data.window.alwaysOnTop;
@@ -609,6 +621,8 @@ void TwitchBot::Render()
 		isRunning = false;
 	}
 
+	if (!isRunning || (!showSettings && ImGui::IsKeyPressed(ImGuiKey_Escape))) { Window::Close(); }
+
 	ImGui::PopStyleColor(2);
 	ImGui::PopStyleVar(2);
 	ImGui::PopStyleColor(4);
@@ -616,92 +630,92 @@ void TwitchBot::Render()
 
 	ImGui::SetCursorPos(ImVec2(ImGui::GetStyle().WindowPadding.x, titleBarHeight + ImGui::GetStyle().WindowPadding.y));
 
-	if (!isRunning || (!showSettings && ImGui::IsKeyPressed(ImGuiKey_Escape))) { Window::Close(); }
-
-	if (showOnboarding)
-	{
-		ImGui::OpenPopup("First Time Setup");
-		showOnboarding = false;
-	}
-
 	ImGui::PopStyleVar(2);
 	ImGui::PopFont();
 
-	RenderSettingsWindow();
-
-	ImGui::PushFont(font);
-	Config::OnboardingPopup();
-	Debug::RenderDebugTools();
-	ImGui::PopFont();
-
-	if (hypeTrain.isActive)
+	if (needsOnboarding)
 	{
-		float fraction = (hypeTrain.goal > 0)
-			? static_cast<float>(hypeTrain.progress) / static_cast<float>(hypeTrain.goal)
-			: 0.0f;
-
-		std::string overlayText = "Hype Train Level " + std::to_string(hypeTrain.level) + "!";
-		ImGui::ProgressBar(fraction, ImVec2(-1.0f, 0.0f), overlayText.c_str());
-		ImGui::Separator();
-	}
-
-	if (!Config::data.window.detachQueueWindow)
-	{
-		constexpr float splitterWidth = 6.0f;
-		constexpr float minChatWidth = 240.0f;
-		constexpr float minQueueWidth = 220.0f;
-
-		float availWidth = ImGui::GetContentRegionAvail().x;
-		float availHeight = ImGui::GetContentRegionAvail().y;
-
-		float maxQueueWidth = std::max(minQueueWidth, availWidth - minChatWidth - splitterWidth);
-		float& queueW = Config::data.window.queuePanelWidth;
-		queueW = std::clamp(queueW, minQueueWidth, maxQueueWidth);
-
-		float chatW = availWidth - queueW - splitterWidth;
-
-		ImGui::BeginChild("ChatPane", ImVec2(chatW, availHeight), false);
-		RenderChat();
-		ImGui::EndChild();
-
-		ImGui::SameLine(0.0f, 0.0f);
-		ImGui::InvisibleButton("##QueueSplitter", ImVec2(splitterWidth, availHeight));
-
-		bool hovered = ImGui::IsItemHovered();
-		bool active = ImGui::IsItemActive();
-
-		if (hovered || active)
-		{
-			ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
-		}
-		if (active)
-		{
-			queueW = std::clamp(queueW - ImGui::GetIO().MouseDelta.x, minQueueWidth, maxQueueWidth);
-		}
-		if (ImGui::IsItemDeactivatedAfterEdit())
-		{
-			Config::Save();
-		}
-
-		ImVec2 pMin = ImGui::GetItemRectMin();
-		ImVec2 pMax = ImGui::GetItemRectMax();
-		float lineX = (pMin.x + pMax.x) * 0.5f;
-		ImU32 lineCol = active ? ImGui::GetColorU32(ImGuiCol_SeparatorActive)
-			: hovered ? ImGui::GetColorU32(ImGuiCol_SeparatorHovered)
-			: ImGui::GetColorU32(ImGuiCol_Separator);
-		ImGui::GetWindowDrawList()->AddLine(ImVec2(lineX, pMin.y), ImVec2(lineX, pMax.y), lineCol, active ? 2.0f : 1.0f);
-
-		ImGui::SameLine(0.0f, 0.0f);
-		ImGui::BeginChild("QueuePane", ImVec2(queueW, availHeight), false);
-		SongQueue::RenderSongQueue();
-		ImGui::EndChild();
+		ImGui::PushFont(font);
+		Config::RenderOnboarding();
+		ImGui::PopFont();
 	}
 	else
 	{
-		ImGui::BeginChild("ChatPane", ImGui::GetContentRegionAvail(), false);
-		RenderChat();
-		ImGui::EndChild();
+		TwitchBot::Start();
+
+		RenderSettingsWindow();
+		Debug::RenderDebugTools();
+
+		if (hypeTrain.isActive)
+		{
+			float fraction = (hypeTrain.goal > 0)
+				? static_cast<float>(hypeTrain.progress) / static_cast<float>(hypeTrain.goal)
+				: 0.0f;
+
+			std::string overlayText = "Hype Train Level " + std::to_string(hypeTrain.level) + "!";
+			ImGui::ProgressBar(fraction, ImVec2(-1.0f, 0.0f), overlayText.c_str());
+			ImGui::Separator();
+		}
+
+		if (!Config::data.window.detachQueueWindow)
+		{
+			constexpr float splitterWidth = 6.0f;
+			constexpr float minChatWidth = 240.0f;
+			constexpr float minQueueWidth = 220.0f;
+
+			float availWidth = ImGui::GetContentRegionAvail().x;
+			float availHeight = ImGui::GetContentRegionAvail().y;
+
+			float maxQueueWidth = std::max(minQueueWidth, availWidth - minChatWidth - splitterWidth);
+			float& queueW = Config::data.window.queuePanelWidth;
+			queueW = std::clamp(queueW, minQueueWidth, maxQueueWidth);
+
+			float chatW = availWidth - queueW - splitterWidth;
+
+			ImGui::BeginChild("ChatPane", ImVec2(chatW, availHeight), false);
+			RenderChat();
+			ImGui::EndChild();
+
+			ImGui::SameLine(0.0f, 0.0f);
+			ImGui::InvisibleButton("##QueueSplitter", ImVec2(splitterWidth, availHeight));
+
+			bool hovered = ImGui::IsItemHovered();
+			bool active = ImGui::IsItemActive();
+
+			if (hovered || active)
+			{
+				ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
+			}
+			if (active)
+			{
+				queueW = std::clamp(queueW - ImGui::GetIO().MouseDelta.x, minQueueWidth, maxQueueWidth);
+			}
+			if (ImGui::IsItemDeactivatedAfterEdit())
+			{
+				Config::Save();
+			}
+
+			ImVec2 pMin = ImGui::GetItemRectMin();
+			ImVec2 pMax = ImGui::GetItemRectMax();
+			float lineX = (pMin.x + pMax.x) * 0.5f;
+			ImU32 lineCol = active ? ImGui::GetColorU32(ImGuiCol_SeparatorActive)
+				: hovered ? ImGui::GetColorU32(ImGuiCol_SeparatorHovered)
+				: ImGui::GetColorU32(ImGuiCol_Separator);
+			ImGui::GetWindowDrawList()->AddLine(ImVec2(lineX, pMin.y), ImVec2(lineX, pMax.y), lineCol, active ? 2.0f : 1.0f);
+
+			ImGui::SameLine(0.0f, 0.0f);
+			ImGui::BeginChild("QueuePane", ImVec2(queueW, availHeight), false);
+			SongQueue::RenderSongQueue();
+			ImGui::EndChild();
+		}
+		else
+		{
+			ImGui::BeginChild("ChatPane", ImGui::GetContentRegionAvail(), false);
+			RenderChat();
+			ImGui::EndChild();
+		}
 	}
+
 	ImGui::End();
 
 	if (Config::data.window.detachQueueWindow)
@@ -1041,6 +1055,30 @@ void TwitchBot::RenderSettingsWindow()
 				{
 					SongQueue::BroadcastTheme();
 					Config::Save();
+				}
+
+				ImGui::Spacing();
+				ImGui::PushFont(boldFont);
+				ImGui::TextUnformatted("OBS Browser Sources");
+				ImGui::PopFont();
+				ImGui::Separator();
+				ImGui::Spacing();
+
+				std::string channel = OAuth::ChannelName();
+				std::transform(channel.begin(), channel.end(), channel.begin(),
+					[](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+
+				if (channel.empty())
+				{
+					ImGui::PushStyleColor(ImGuiCol_Text, Theme::Current().textMuted);
+					ImGui::TextWrapped("Connect your Twitch account to generate your personal OBS overlay URLs.");
+					ImGui::PopStyleColor();
+				}
+				else
+				{
+					const std::string base = "https://songs.hababot2.com/" + channel;
+					RenderCopyUrlRow("obs_np", "Now Playing Overlay", base + "/now-playing", "(Recommended: 500x140)");
+					RenderCopyUrlRow("obs_queue", "Song Queue Overlay", base + "/queue", "(Recommended: 400x450)");
 				}
 
 				ImGui::Spacing();
@@ -1425,6 +1463,49 @@ void TwitchBot::DrawPinIcon(ImDrawList* drawList, ImVec2 pMin, ImVec2 pMax, bool
 	drawList->AddQuadFilled(rot(-2.2f, -6.0f), rot(2.2f, -6.0f), rot(3.2f, 0.5f), rot(-3.2f, 0.5f), iconCol);
 	drawList->AddLine(rot(-5.0f, 0.5f), rot(5.0f, 0.5f), iconCol, 2.0f);
 	drawList->AddLine(rot(0.0f, 0.5f), rot(0.0f, 6.5f), iconCol, 1.6f);
+}
+
+void TwitchBot::RenderCopyUrlRow(const char* id, const char* label, const std::string& url, const char* hint)
+{
+	ImGui::PushID(id);
+
+	ImGui::TextUnformatted(label);
+	if (hint)
+	{
+		ImGui::SameLine();
+		ImGui::PushStyleColor(ImGuiCol_Text, Theme::Current().textMuted);
+		ImGui::TextUnformatted(hint);
+		ImGui::PopStyleColor();
+	}
+
+	const float buttonWidth = 85.0f * ImGui::GetWindowViewport()->DpiScale;
+	const float spacing = ImGui::GetStyle().ItemSpacing.x;
+	ImGui::SetNextItemWidth(std::max(120.0f, ImGui::GetContentRegionAvail().x - buttonWidth - spacing));
+
+	std::string display = url;
+	ImGui::InputText("##url", display.data(), display.size() + 1, ImGuiInputTextFlags_ReadOnly);
+
+	ImGui::SameLine();
+	bool isCopied = (lastCopiedId == id && ImGui::GetTime() < copiedFeedbackUntil);
+	if (isCopied)
+	{
+		ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.18f, 0.55f, 0.34f, 1.0f));
+		ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.18f, 0.55f, 0.34f, 1.0f));
+	}
+
+	if (ImGui::Button(isCopied ? "Copied!" : "Copy", ImVec2(buttonWidth, 0.0f)))
+	{
+		ImGui::SetClipboardText(url.c_str());
+		lastCopiedId = id;
+		copiedFeedbackUntil = ImGui::GetTime() + 2.0;
+	}
+
+	if (isCopied)
+	{
+		ImGui::PopStyleColor(2);
+	}
+
+	ImGui::PopID();
 }
 
 void TwitchBot::SendMessage(const std::string& text)

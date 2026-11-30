@@ -34,6 +34,7 @@ public:
 	static void SetRenderCallback(std::function<void()> callback);
 	static void EnableNativeTitleBarDrag(void* platformHandle);
 	static void MinimizeWindow(void* platformHandle);
+	static void BringToFront();
 
 	static std::string OpenFileBrowser();
 	static std::string OpenFolderBrowser();

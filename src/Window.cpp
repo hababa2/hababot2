@@ -370,6 +370,12 @@ void Window::MinimizeWindow(void* platformHandle)
 	}
 }
 
+void Window::BringToFront()
+{
+	if (IsIconic(hWnd)) { ShowWindow(hWnd, SW_RESTORE); }
+	SetForegroundWindow(hWnd);
+}
+
 void Window::SetRenderCallback(std::function<void()> callback)
 {
 	renderCallback = std::move(callback);

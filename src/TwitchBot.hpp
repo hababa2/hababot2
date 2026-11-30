@@ -172,9 +172,8 @@ public:
 
 	static void BanUser(const std::string& targetUserId, int durationSeconds = 0, const std::string& reason = "Spam bot");
 	static void DeleteChatMessage(const std::string& messageId);
-
-	static bool showOnboarding;
 private:
+	static void Start();
 
 	static asio::awaitable<void> ConnectToRelay();
 	static asio::awaitable<void> RelayWriteLoop();
@@ -188,6 +187,8 @@ private:
 	static void DrawUsername(const ChatMessage& msg);
 	static void DrawMessage(const ChatMessage& msg);
 	static void DrawPinIcon(ImDrawList* drawList, ImVec2 pMin, ImVec2 pMax, bool pinned, ImVec4 baseCol);
+
+	static void RenderCopyUrlRow(const char* id, const char* label, const std::string& url, const char* hint = nullptr);
 
 	static void FetchCheermotes();
 	static void SyncEarlyBirdCount();
@@ -206,6 +207,7 @@ private:
 
 	static constexpr size_t MaxChatHistory = 200;
 
+	static bool botStarted;
 	static bool isRunning;
 	static bool showSettings;
 	static bool showCommandManager;
@@ -234,6 +236,9 @@ private:
 	static HypeTrainState hypeTrain;
 
 	static int earlyBirdCount;
+
+	static std::string lastCopiedId;
+	static double copiedFeedbackUntil;
 
 	friend class Events;
 	friend class SongQueue;

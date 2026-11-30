@@ -2,6 +2,8 @@
 
 #include "Window.hpp"
 #include "SongLibrary.hpp"
+#include "Theme.hpp"
+#include "OAuth.hpp"
 #include "Paths.hpp"
 
 #include "json.hpp"
@@ -333,15 +335,103 @@ void Config::RenderPathEditor()
 	}
 }
 
-void Config::OnboardingPopup()
+void Config::RenderOnboarding()
 {
-	ImVec2 center = ImGui::GetMainViewport()->GetCenter();
-	ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+	static double linkCopiedUntil = 0.0;
 
-	if (ImGui::BeginPopupModal("First Time Setup", nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+	const float dpi = ImGui::GetWindowViewport()->DpiScale;
+	const float cardWidth = std::min(520.0f * dpi, ImGui::GetContentRegionAvail().x - 32.0f * dpi);
+
+	ImGui::SetCursorPosX((ImGui::GetWindowWidth() - cardWidth) * 0.5f);
+	ImGui::SetCursorPosY(std::max(40.0f * dpi, ImGui::GetWindowHeight() * 0.14f));
+
+	ImGui::BeginChild("##onboarding_card", ImVec2(cardWidth, 0.0f),
+		ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY);
+
+	const AuthState state = OAuth::authState.load();
+
+	if (state != AuthState::Connected)
 	{
-		ImGui::Text("Looks like this is your first time launching Hababot2.");
-		ImGui::TextDisabled("Verify your Clone Hero paths below before getting started:");
+		ImGui::PushFont(nullptr, 22.0f);
+		ImGui::TextUnformatted("Welcome to Hababot2");
+		ImGui::PopFont();
+
+		ImGui::PushStyleColor(ImGuiCol_Text, Theme::Current().textMuted);
+		ImGui::TextWrapped("Connect your Twitch account so Hababot2 can read !sr commands, reply in chat, and sync your song list.");
+		ImGui::PopStyleColor();
+
+		ImGui::Spacing();
+		ImGui::Separator();
+		ImGui::Spacing();
+
+		if (state == AuthState::NotConnected || state == AuthState::Failed)
+		{
+			std::string err = OAuth::GetAuthError();
+			if (state == AuthState::Failed && !err.empty())
+			{
+				ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.45f, 0.45f, 1.0f));
+				ImGui::TextWrapped("%s", err.c_str());
+				ImGui::PopStyleColor();
+				ImGui::Spacing();
+			}
+
+			ImGui::TextWrapped("Clicking below will open your web browser to authorize with Twitch.");
+			ImGui::Spacing();
+
+			ImGui::PushStyleColor(ImGuiCol_Button, Theme::Current().accent);
+			if (ImGui::Button("Connect with Twitch", ImVec2(-FLT_MIN, 38.0f * dpi)))
+			{
+				OAuth::StartOAuthFlow();
+			}
+			ImGui::PopStyleColor();
+		}
+		else if (state == AuthState::WaitingForBrowser)
+		{
+			int dots = static_cast<int>(ImGui::GetTime() * 2.0) % 4;
+			std::string waitText = "Waiting for Twitch authorization in your browser" + std::string(dots, '.');
+
+			ImGui::PushStyleColor(ImGuiCol_Text, Theme::Current().accent);
+			ImGui::TextWrapped("%s", waitText.c_str());
+			ImGui::PopStyleColor();
+
+			ImGui::Spacing();
+			ImGui::PushStyleColor(ImGuiCol_Text, Theme::Current().textMuted);
+			ImGui::TextWrapped("Check your web browser for a new Twitch permissions tab. If you use a different browser for Twitch, copy the link below and paste it there.");
+			ImGui::PopStyleColor();
+
+			ImGui::Spacing();
+
+			if (ImGui::Button("Reopen Browser"))
+			{
+				OAuth::OpenAuthUrlInBrowser();
+			}
+			ImGui::SameLine();
+
+			bool copied = (ImGui::GetTime() < linkCopiedUntil);
+			if (ImGui::Button(copied ? "Link Copied!" : "Copy Login Link"))
+			{
+				ImGui::SetClipboardText(OAuth::GetOAuthUrl().c_str());
+				linkCopiedUntil = ImGui::GetTime() + 2.0;
+			}
+			ImGui::SameLine();
+
+			if (ImGui::Button("Cancel"))
+			{
+				OAuth::CancelOAuthFlow();
+			}
+		}
+	}
+	else if (!data.setupComplete)
+	{
+		ImGui::PushFont(nullptr, 22.0f);
+		ImGui::TextUnformatted("Clone Hero Setup");
+		ImGui::PopFont();
+
+		ImGui::PushStyleColor(ImGuiCol_Text, Theme::Current().textMuted);
+		ImGui::TextWrapped("Connected as %s. Confirm your Clone Hero song paths below so !sr and Now Playing work automatically.", OAuth::ChannelName().c_str());
+		ImGui::PopStyleColor();
+
+		ImGui::Spacing();
 		ImGui::Separator();
 		ImGui::Spacing();
 
@@ -351,28 +441,15 @@ void Config::OnboardingPopup()
 		ImGui::Separator();
 		ImGui::Spacing();
 
-		if (ImGui::Button("Save & Continue", ImVec2(160, 0)))
+		ImGui::PushStyleColor(ImGuiCol_Button, Theme::Current().accent);
+		if (ImGui::Button("Finish Setup", ImVec2(-FLT_MIN, 38.0f * dpi)))
 		{
-			auto& folders = Config::data.songFolders;
-			folders.erase(std::remove_if(folders.begin(), folders.end(),
-				[](const std::string& s) { return s.empty(); }), folders.end());
-
-			Config::data.setupComplete = true;
-			Config::Save();
+			data.setupComplete = true;
+			Save();
 			SongLibrary::Initialize();
-			ImGui::CloseCurrentPopup();
 		}
-
-		if (std::filesystem::exists("config.json"))
-		{
-			ImGui::SameLine();
-			if (ImGui::Button("Cancel", ImVec2(100, 0)))
-			{
-				Config::Load();
-				ImGui::CloseCurrentPopup();
-			}
-		}
-
-		ImGui::EndPopup();
+		ImGui::PopStyleColor();
 	}
+
+	ImGui::EndChild();
 }

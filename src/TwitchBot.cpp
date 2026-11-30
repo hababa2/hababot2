@@ -517,8 +517,9 @@ void TwitchBot::Render()
 
 	ImGui::Begin("Hababot2", nullptr, windowFlags);
 
-	constexpr float titleBarHeight = 32.0f;
-	constexpr float btnWidth = 40.0f;
+	const float dpiScale = viewport->DpiScale;
+	const float titleBarHeight = 32.0f * dpiScale;
+	const float btnWidth = 40.0f * dpiScale;
 
 	ImVec2 winPos = ImGui::GetWindowPos();
 	float winWidth = ImGui::GetWindowWidth();
@@ -829,8 +830,9 @@ void TwitchBot::RenderQueueWindow()
 		const ThemeData& t = Theme::Current();
 		Window::EnableNativeTitleBarDrag(ImGui::GetWindowViewport()->PlatformHandle);
 
-		constexpr float titleBarHeight = 32.0f;
-		constexpr float btnWidth = 40.0f;
+		const float dpiScale = ImGui::GetWindowViewport()->DpiScale;
+		const float titleBarHeight = 32.0f * dpiScale;
+		const float btnWidth = 40.0f * dpiScale;
 
 		ImVec2 winPos = ImGui::GetWindowPos();
 		ImVec2 winSize = ImGui::GetWindowSize();

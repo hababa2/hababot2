@@ -79,6 +79,8 @@ constexpr LPCWSTR ClassName = L"Hababot2";
 
 bool Window::Initialize()
 {
+	ImGui_ImplWin32_EnableDpiAwareness();
+
 	instance = GetModuleHandleW(nullptr);
 
 	arrow = LoadCursorW(nullptr, IDC_ARROW);
@@ -143,10 +145,18 @@ bool Window::Initialize()
 	ImGuiIO& io = ImGui::GetIO();
 	io.IniFilename = nullptr;
 	io.LogFilename = nullptr;
+	io.ConfigDpiScaleFonts = true;
+	io.ConfigDpiScaleViewports = true;
 	io.ConfigWindowsMoveFromTitleBarOnly = true;
 	io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_ViewportsEnable;
 	ImGui::StyleColorsDark();
 	Theme::Initialize(Config::data.themeName);
+
+	float initialScale = ImGui_ImplWin32_GetDpiScaleForHwnd(hWnd);
+
+	ImGuiStyle& style = ImGui::GetStyle();
+	style.ScaleAllSizes(initialScale);
+	style.FontScaleDpi = initialScale;
 
 	ImGui_ImplWin32_Init(hWnd);
 	CreateDeviceD3D();
@@ -570,6 +580,16 @@ LRESULT __stdcall Window::WindowsMessageProc(HWND hWnd, UINT msg, WPARAM wParam,
 			SaveWindowPlacement();
 		}
 	} return 0;
+	case WM_DPICHANGED: {
+		const RECT* suggested = reinterpret_cast<const RECT*>(lParam);
+		SetWindowPos(
+			hWnd, nullptr,
+			suggested->left, suggested->top,
+			suggested->right - suggested->left,
+			suggested->bottom - suggested->top,
+			SWP_NOZORDER | SWP_NOACTIVATE
+		);
+	} return 0;
 	case WM_KEYDOWN: {
 	} return 0;
 	case WM_NCHITTEST: {
@@ -578,8 +598,8 @@ LRESULT __stdcall Window::WindowsMessageProc(HWND hWnd, UINT msg, WPARAM wParam,
 		RECT rc;
 		GetWindowRect(hWnd, &rc);
 
-		const int borderThickness = 8;
-		const int dragZoneHeight = 30;
+		const float dpiScale = ImGui_ImplWin32_GetDpiScaleForHwnd(hWnd);
+		const int borderThickness = static_cast<int>(std::lround(8.0f * dpiScale));
 
 		if (pt.x < rc.left + borderThickness && pt.y < rc.top + borderThickness) { return HTTOPLEFT; }
 		if (pt.x > rc.right - borderThickness && pt.y < rc.top + borderThickness) { return HTTOPRIGHT; }
@@ -594,8 +614,8 @@ LRESULT __stdcall Window::WindowsMessageProc(HWND hWnd, UINT msg, WPARAM wParam,
 		POINT clientPt = pt;
 		ScreenToClient(hWnd, &clientPt);
 
-		constexpr int titleBarHeight = 32;
-		constexpr int titleBarButtonsWidth = 160;
+		const int titleBarHeight = static_cast<int>(std::lround(32.0f * dpiScale));
+		const int titleBarButtonsWidth = static_cast<int>(std::lround(160.0f * dpiScale));
 
 		if (clientPt.y >= 0 && clientPt.y < titleBarHeight)
 		{
@@ -704,9 +724,10 @@ LRESULT CALLBACK Window::QueueViewportWndProc(HWND hwnd, UINT msg, WPARAM wParam
 		RECT rc;
 		GetClientRect(hwnd, &rc);
 
-		constexpr int border = 8;
-		constexpr int titleBarHeight = 32;
-		constexpr int headerBtnsWidth = 120;
+		const float dpiScale = ImGui_ImplWin32_GetDpiScaleForHwnd(hwnd);
+		const int border = static_cast<int>(std::lround(8.0f * dpiScale));
+		const int titleBarHeight = static_cast<int>(std::lround(32.0f * dpiScale));
+		const int headerBtnsWidth = static_cast<int>(std::lround(120.0f * dpiScale));
 
 		if (pt.x < border && pt.y < border) { return HTTOPLEFT; }
 		if (pt.x > rc.right - border && pt.y < border) { return HTTOPRIGHT; }

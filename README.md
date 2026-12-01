@@ -3,18 +3,18 @@ A twitch bot, chat viewer, and song queue/request manager
 
 ## TODO
 - [ ] GIFs
-- [ ] Clickable links
-- [ ] Message Effects
-- [ ] Mac support
+- [ ] Random song sort/selection
+- [ ] Homepage makeover
 - [ ] Linux support
+- [ ] Mac support
+- [x] Clickable links
+- [x] Message Effects
 - [x] Auto updates
 - [x] Theme editor
 - [x] Better/clearer onboarding
 - [x] Web sources for queue/now playing
-- [ ] Random song sort/selection
 - [x] Set request limit
-- [ ] Homepage makeover
-- [ ] 7tv emote support
+- [x] 7tv emote support
 
 ## Known Bugs
 currently no major bugs are known🤞

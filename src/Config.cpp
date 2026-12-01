@@ -485,7 +485,7 @@ void Config::RenderSettingsWindow()
 	ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8.0f * mainDpi, 8.0f * mainDpi));
 
 	ImGuiWindowFlags settingsWinFlags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoCollapse |
-		ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoScrollbar;
+		ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoMove;
 
 	if (ImGui::Begin("Settings", &showSettings, settingsWinFlags))
 	{

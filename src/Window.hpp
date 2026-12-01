@@ -50,7 +50,7 @@ public:
 private:
 	static void CreateDeviceD3D();
 	static long long __stdcall WindowsMessageProc(HWND__* hWnd, unsigned int msg, unsigned long long wParam, long long lParam);
-	static long long __stdcall QueueViewportWndProc(HWND__* hWnd, unsigned int msg, unsigned long long wParam, long long lParam);
+	static long long __stdcall CustomViewportWndProc(HWND__* hWnd, unsigned int msg, unsigned long long wParam, long long lParam);
 
 	static std::mutex initMutex;
 	static std::condition_variable initCondition;
@@ -70,9 +70,6 @@ private:
 
 	static HINSTANCE__* instance;
 	static HWND__* hWnd;
-
-	static HWND__* hookedQueueHwnd;
-	static long long (__stdcall* origQueueWndProc)(HWND__*, unsigned int, unsigned long long, long long);
 
 	static HICON__* currentCursor;
 	static HICON__* arrow;

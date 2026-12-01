@@ -934,7 +934,7 @@ void TwitchBot::RenderQueueWindow()
 	ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8.0f, 8.0f));
 
 	ImGuiWindowFlags queueWinFlags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoCollapse |
-		ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoBackground;
+		ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoMove;
 
 	if (ImGui::Begin("Song Queue", nullptr, queueWinFlags))
 	{

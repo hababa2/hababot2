@@ -49,9 +49,6 @@ int Window::titleBarExtraWidth = 0;
 HINSTANCE__* Window::instance;
 HWND__* Window::hWnd;
 
-HWND__* Window::hookedQueueHwnd;
-WNDPROC Window::origQueueWndProc = nullptr;
-
 HICON__* Window::currentCursor;
 HICON__* Window::arrow;
 HICON__* Window::hand;
@@ -333,35 +330,31 @@ void Window::SetAlwaysOnTop(bool enabled)
 
 void Window::EnableNativeTitleBarDrag(void* platformHandle, int headerButtonsWidthPx, bool saveQueueBounds)
 {
-	HWND targetHwnd = static_cast<HWND>(platformHandle);
-	if (!targetHwnd) { return; }
+	HWND hwnd = static_cast<HWND>(platformHandle);
+	if (!hwnd) { return; }
 
-	SetPropW(targetHwnd, L"HababotHeaderBtnsW", reinterpret_cast<HANDLE>(static_cast<INT_PTR>(headerButtonsWidthPx)));
-	SetPropW(targetHwnd, L"HababotSaveQueueBounds", reinterpret_cast<HANDLE>(static_cast<INT_PTR>(saveQueueBounds ? 1 : 0)));
+	SetPropW(hwnd, L"HababotHeaderBtnsW", reinterpret_cast<HANDLE>(static_cast<INT_PTR>(headerButtonsWidthPx)));
+	SetPropW(hwnd, L"HababotSaveQueueBounds", reinterpret_cast<HANDLE>(static_cast<INT_PTR>(saveQueueBounds ? 1 : 0)));
 
-	if (GetPropW(targetHwnd, L"HababotQueueInit") == nullptr)
+	if (GetPropW(hwnd, L"HababotOrigWndProc") == nullptr)
 	{
-		SetPropW(targetHwnd, L"HababotQueueInit", reinterpret_cast<HANDLE>(1));
+		WNDPROC prevProc = reinterpret_cast<WNDPROC>(SetWindowLongPtrW(hwnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(CustomViewportWndProc)));
 
-		if (hookedQueueHwnd && origQueueWndProc && IsWindow(hookedQueueHwnd))
+		if (prevProc && prevProc != CustomViewportWndProc)
 		{
-			SetWindowLongPtrW(hookedQueueHwnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(origQueueWndProc));
+			SetPropW(hwnd, L"HababotOrigWndProc", reinterpret_cast<HANDLE>(prevProc));
 		}
 
-		LONG_PTR winStyle = GetWindowLongPtrW(targetHwnd, GWL_STYLE);
+		LONG_PTR winStyle = GetWindowLongPtrW(hwnd, GWL_STYLE);
 		if ((winStyle & WS_MINIMIZEBOX) == 0)
 		{
-			SetWindowLongPtrW(targetHwnd, GWL_STYLE, winStyle | WS_MINIMIZEBOX);
+			SetWindowLongPtrW(hwnd, GWL_STYLE, winStyle | WS_MINIMIZEBOX);
 		}
 
-		origQueueWndProc = reinterpret_cast<WNDPROC>(
-			SetWindowLongPtrW(targetHwnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(QueueViewportWndProc)));
-		hookedQueueHwnd = targetHwnd;
-
 		MARGINS margins = { -1, -1, -1, -1 };
-		DwmExtendFrameIntoClientArea(targetHwnd, &margins);
+		DwmExtendFrameIntoClientArea(hwnd, &margins);
 
-		SetWindowPos(targetHwnd, nullptr, 0, 0, 0, 0,
+		SetWindowPos(hwnd, nullptr, 0, 0, 0, 0,
 			SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
 	}
 }
@@ -663,24 +656,33 @@ LRESULT __stdcall Window::WindowsMessageProc(HWND hWnd, UINT msg, WPARAM wParam,
 	return DefWindowProcW(hWnd, msg, wParam, lParam);
 }
 
-LRESULT CALLBACK Window::QueueViewportWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
+LRESULT CALLBACK Window::CustomViewportWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
 {
+	WNDPROC origProc = reinterpret_cast<WNDPROC>(GetPropW(hwnd, L"HababotOrigWndProc"));
+
 	switch (msg)
 	{
 	case WM_ERASEBKGND: {} return 1;
 	case WM_NCDESTROY: {
 		KillTimer(hwnd, ResizeTimerId);
 
-		WNDPROC prev = origQueueWndProc;
-		if (hwnd == hookedQueueHwnd)
+		if (origProc)
 		{
-			SetWindowLongPtrW(hwnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(prev));
-			hookedQueueHwnd = nullptr;
-			origQueueWndProc = nullptr;
+			SetWindowLongPtrW(hwnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(origProc));
 		}
-		return prev ? CallWindowProcW(prev, hwnd, msg, wParam, lParam)
-			: DefWindowProcW(hwnd, msg, wParam, lParam);
-	} break;
+		RemovePropW(hwnd, L"HababotOrigWndProc");
+		RemovePropW(hwnd, L"HababotHeaderBtnsW");
+		RemovePropW(hwnd, L"HababotSaveQueueBounds");
+		return origProc ? CallWindowProcW(origProc, hwnd, msg, wParam, lParam) : DefWindowProcW(hwnd, msg, wParam, lParam);
+	}
+	case WM_SIZE: {
+		LRESULT res = CallWindowProcW(origProc, hwnd, msg, wParam, lParam);
+		if (wParam != SIZE_MINIMIZED)
+		{
+			Window::RenderModalFrame();
+		}
+		return res;
+	}
 	case WM_ENTERSIZEMOVE: {
 		Window::resizing = true;
 		SetTimer(hwnd, ResizeTimerId, 16, nullptr);
@@ -710,16 +712,8 @@ LRESULT CALLBACK Window::QueueViewportWndProc(HWND hwnd, UINT msg, WPARAM wParam
 			return 0;
 		}
 	} break;
-	case WM_SIZE: {
-		LRESULT res = CallWindowProcW(origQueueWndProc, hwnd, msg, wParam, lParam);
-		if (wParam != SIZE_MINIMIZED)
-		{
-			Window::RenderModalFrame();
-		}
-		return res;
-	}
 	case WM_NCHITTEST: {
-		LRESULT baseHit = CallWindowProcW(origQueueWndProc, hwnd, msg, wParam, lParam);
+		LRESULT baseHit = CallWindowProcW(origProc, hwnd, msg, wParam, lParam);
 		if (baseHit == HTTRANSPARENT) { return HTTRANSPARENT; }
 
 		POINT pt = { GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
@@ -752,5 +746,5 @@ LRESULT CALLBACK Window::QueueViewportWndProc(HWND hwnd, UINT msg, WPARAM wParam
 	} return HTCLIENT;
 	}
 
-	return CallWindowProcW(origQueueWndProc, hwnd, msg, wParam, lParam);
+	return origProc ? CallWindowProcW(origProc, hwnd, msg, wParam, lParam) : DefWindowProcW(hwnd, msg, wParam, lParam);
 }

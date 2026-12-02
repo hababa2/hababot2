@@ -7,6 +7,7 @@
 #include "Config.hpp"
 #include "SongQueue.hpp"
 #include "SongLibrary.hpp"
+#include "BackgroundPattern.hpp"
 #include "Commands.hpp"
 #include "Window.hpp"
 #include "Theme.hpp"
@@ -542,6 +543,14 @@ void TwitchBot::Render()
 		ImGui::GetColorU32(ImGuiCol_TitleBgActive)
 	);
 
+	ImVec2 winSize = ImGui::GetWindowSize();
+	BackgroundPattern::Render(
+		drawList,
+		ImVec2(winPos.x, winPos.y + titleBarHeight),
+		ImVec2(winPos.x + winSize.x, winPos.y + winSize.y),
+		dpiScale
+	);
+
 	const ThemeData& t = Theme::Current();
 	ImGui::PushStyleColor(ImGuiCol_Text, t.titleBarText);
 
@@ -604,7 +613,7 @@ void TwitchBot::Render()
 				ImGui::PushStyleColor(ImGuiCol_Button, pillBg);
 				ImGui::PushStyleColor(ImGuiCol_ButtonHovered, pillHover);
 				ImGui::PushStyleColor(ImGuiCol_ButtonActive, pillActive);
-				ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
+				ImGui::PushStyleColor(ImGuiCol_Text, Theme::ContrastText(pillBg));
 
 				if (ImGui::Button((pillLabel + "##UpdatePill").c_str(), ImVec2(pillWidth, pillHeight)))
 				{
@@ -733,7 +742,9 @@ void TwitchBot::Render()
 				: 0.0f;
 
 			std::string overlayText = "Hype Train Level " + std::to_string(hypeTrain.level) + "!";
+			ImGui::PushStyleColor(ImGuiCol_Text, Theme::ContrastText(Theme::Current().hypeTrainBar));
 			ImGui::ProgressBar(fraction, ImVec2(-1.0f, 0.0f), overlayText.c_str());
+			ImGui::PopStyleColor();
 			ImGui::Separator();
 		}
 
@@ -955,6 +966,13 @@ void TwitchBot::RenderQueueWindow()
 			ImVec2(winPos.x, winPos.y + titleBarHeight),
 			ImVec2(winPos.x + winSize.x, winPos.y + winSize.y),
 			ImGui::GetColorU32(ImGuiCol_WindowBg)
+		);
+
+		BackgroundPattern::Render(
+			drawList,
+			ImVec2(winPos.x, winPos.y + titleBarHeight),
+			ImVec2(winPos.x + winSize.x, winPos.y + winSize.y),
+			dpiScale
 		);
 
 		drawList->AddRectFilled(

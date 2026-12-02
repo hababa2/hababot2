@@ -85,6 +85,9 @@
     <ClCompile Include="src\Updater.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="src\BackgroundPattern.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="imgui\imconfig.h">
@@ -328,6 +331,9 @@
       <Filter>Source Files</Filter>
     </ClInclude>
     <ClInclude Include="src\Version.hpp">
+      <Filter>Source Files</Filter>
+    </ClInclude>
+    <ClInclude Include="src\BackgroundPattern.hpp">
       <Filter>Source Files</Filter>
     </ClInclude>
   </ItemGroup>

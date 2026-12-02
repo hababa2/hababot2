@@ -37,12 +37,29 @@ struct CardColors
 	ImVec4 accent = ImVec4(0.0f, 0.0f, 0.0f, 0.0f);
 };
 
+struct BackgroundPatternConfig
+{
+	bool enabled = false;
+	std::string imageFile;
+	float iconSize = 48.0f;
+	float spacing = 44.0f;
+	float opacity = 0.12f;
+	float rotationDeg = 0.0f;
+	bool staggerRows = true;
+	bool randomRotation = false;
+	bool randomPlacement = false;
+	float jitter = 0.65f;
+	uint32_t seed = 1337;
+};
+
 struct ThemeData
 {
 	std::string name = "Wisteria";
 
 	bool isBuiltIn = false;
+	bool autoAccentText = true;
 	std::filesystem::path filePath;
+	BackgroundPatternConfig bgPattern;
 
 	ImVec4 windowBg = ImVec4(0.10f, 0.10f, 0.12f, 0.80f);
 	ImVec4 popupBg = ImVec4(0.12f, 0.12f, 0.15f, 0.96f);
@@ -52,6 +69,7 @@ struct ThemeData
 	ImVec4 textMuted = ImVec4(0.68f, 0.68f, 0.74f, 1.00f);
 	ImVec4 textDeleted = ImVec4(0.45f, 0.45f, 0.48f, 1.00f);
 	ImVec4 accent = ImVec4(0.57f, 0.27f, 0.97f, 1.00f);
+	ImVec4 accentText = ImVec4(0.08f, 0.10f, 0.09f, 1.0f);
 	ImVec4 accentHovered = ImVec4(0.67f, 0.40f, 1.00f, 1.00f);
 	ImVec4 accentActive = ImVec4(0.47f, 0.20f, 0.85f, 1.00f);
 	ImVec4 surface = ImVec4(0.17f, 0.17f, 0.21f, 1.00f);
@@ -91,6 +109,11 @@ public:
 	static const CardColors* GetCardColors(ChatCardType type);
 	static const std::vector<ThemeData>& GetAll();
 
+	static float RelativeLuminance(const ImVec4& c);
+	static float ContrastRatio(const ImVec4& a, const ImVec4& b);
+	static ImVec4 ContrastText(const ImVec4& bg);
+	static ImVec4 AccentText();
+
 	static void RenderEditor();
 	static void EndPreview();
 
@@ -104,6 +127,7 @@ private:
 	static std::string Slugify(std::string_view name);
 	static void SyncDraftFromActive();
 	static json CardToJson(const CardColors& c);
+	static ImVec4 EnsureReadableBg(const ImVec4& desiredBg, const ImVec4& safeBase, const ImVec4& textCol, float minRatio = 4.5f);
 
 	static ImVec4 ParseHexColor(std::string_view hex, const ImVec4& fallback);
 	static std::string ToHexColor(const ImVec4& c);

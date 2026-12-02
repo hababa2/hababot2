@@ -3,6 +3,7 @@
 #include "TwitchBot.hpp"
 #include "Window.hpp"
 #include "SongLibrary.hpp"
+#include "BackgroundPattern.hpp"
 #include "SongQueue.hpp"
 #include "Updater.hpp"
 #include "Theme.hpp"
@@ -227,7 +228,7 @@ void Config::Save()
 			{ "request", item.request },
 			{ "requester", item.requester },
 			{ "length", item.lengthMs }
-		});
+			});
 	}
 
 	j["queue"] = {
@@ -383,11 +384,12 @@ void Config::RenderOnboarding()
 			ImGui::Spacing();
 
 			ImGui::PushStyleColor(ImGuiCol_Button, Theme::Current().accent);
+			ImGui::PushStyleColor(ImGuiCol_Text, Theme::AccentText());
 			if (ImGui::Button("Connect with Twitch", ImVec2(-FLT_MIN, 38.0f * dpi)))
 			{
 				OAuth::StartOAuthFlow();
 			}
-			ImGui::PopStyleColor();
+			ImGui::PopStyleColor(2);
 		}
 		else if (state == AuthState::WaitingForBrowser)
 		{
@@ -791,7 +793,7 @@ void Config::RenderSettingsWindow()
 		ImGui::PopStyleVar();
 		ImGui::PopFont();
 	}
-	
+
 	ImGui::End();
 
 	if (!showSettings)

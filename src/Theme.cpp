@@ -3,6 +3,8 @@
 #include "Config.hpp"
 #include "Paths.hpp"
 #include "SongQueue.hpp"
+#include "BackgroundPattern.hpp"
+#include "Window.hpp"
 
 #include <filesystem>
 #include <fstream>
@@ -160,6 +162,11 @@ void Theme::RenderEditor()
 			colorRow("Accent", draftTheme.accent);
 			colorRow("Accent Hovered", draftTheme.accentHovered);
 			colorRow("Accent Active", draftTheme.accentActive);
+			changed |= ImGui::Checkbox("Auto Accent Text", &draftTheme.autoAccentText);
+			if (!draftTheme.autoAccentText)
+			{
+				colorRow("Accent Text", draftTheme.accentText, false);
+			}
 			colorRow("Surface", draftTheme.surface);
 			colorRow("Surface Hovered", draftTheme.surfaceHovered);
 			colorRow("Close Hovered", draftTheme.closeHovered);
@@ -190,6 +197,95 @@ void Theme::RenderEditor()
 		cardRow("earlyBird1st", "EARLY BIRD (1st)", "1st early bird to the stream!", draftTheme.earlyBird1st);
 		cardRow("earlyBird2nd", "EARLY BIRD (2nd)", "2nd early bird to the stream!", draftTheme.earlyBird2nd);
 		cardRow("earlyBird3rd", "EARLY BIRD (3rd)", "3rd early bird to the stream!", draftTheme.earlyBird3rd);
+	}
+
+	ImGui::Spacing();
+
+	if (ImGui::CollapsingHeader("Background Pattern", ImGuiTreeNodeFlags_DefaultOpen))
+	{
+		BackgroundPatternConfig& bp = draftTheme.bgPattern;
+
+		if (ID3D11ShaderResourceView* preview = BackgroundPattern::GetPreviewSrv(bp.imageFile))
+		{
+			ImGui::Image((void*)preview, ImVec2(48.0f, 48.0f));
+			ImGui::SameLine();
+		}
+
+		ImGui::BeginGroup();
+		if (ImGui::Button("Choose Pattern Image..."))
+		{
+			if (auto picked = Window::PickImageFile())
+			{
+				std::string imported = BackgroundPattern::ImportImage(*picked, draftTheme.name);
+				if (!imported.empty())
+				{
+					bp.imageFile = std::move(imported);
+					bp.enabled = true;
+					changed = true;
+				}
+			}
+		}
+
+		if (!bp.imageFile.empty())
+		{
+			ImGui::SameLine();
+			if (ImGui::Button("Clear Image"))
+			{
+				bp.imageFile.clear();
+				bp.enabled = false;
+				changed = true;
+			}
+		}
+		ImGui::EndGroup();
+
+		if (!bp.imageFile.empty())
+		{
+			changed |= ImGui::Checkbox("Enable Background Pattern", &bp.enabled);
+
+			if (bp.enabled)
+			{
+				ImGui::SetNextItemWidth(220.0f);
+				changed |= ImGui::SliderFloat("Icon Size", &bp.iconSize, 16.0f, 160.0f, "%.0f px");
+
+				ImGui::SetNextItemWidth(220.0f);
+				changed |= ImGui::SliderFloat("Spacing", &bp.spacing, 0.0f, 200.0f, "%.0f px");
+
+				float opacityPct = bp.opacity * 100.0f;
+				ImGui::SetNextItemWidth(220.0f);
+				if (ImGui::SliderFloat("Pattern Opacity", &opacityPct, 0.0f, 100.0f, "%.0f%%"))
+				{
+					bp.opacity = std::clamp(opacityPct / 100.0f, 0.0f, 1.0f);
+					changed = true;
+				}
+
+				changed |= ImGui::Checkbox("Random Rotation", &bp.randomRotation);
+				if (!bp.randomRotation)
+				{
+					ImGui::SetNextItemWidth(220.0f);
+					changed |= ImGui::SliderFloat("Rotation", &bp.rotationDeg, -180.0f, 180.0f, "%.0f deg");
+				}
+
+				changed |= ImGui::Checkbox("Random Placement", &bp.randomPlacement);
+				if (bp.randomPlacement)
+				{
+					ImGui::SetNextItemWidth(220.0f);
+					changed |= ImGui::SliderFloat("Scatter Amount", &bp.jitter, 0.0f, 1.0f, "%.2f");
+				}
+				else
+				{
+					changed |= ImGui::Checkbox("Stagger Rows", &bp.staggerRows);
+				}
+
+				if (bp.randomPlacement || bp.randomRotation)
+				{
+					if (ImGui::Button("Reroll Random Layout"))
+					{
+						bp.seed = static_cast<uint32_t>(ImGui::GetFrameCount()) ^ (bp.seed * 1664525u + 1013904223u);
+						changed = true;
+					}
+				}
+			}
+		}
 	}
 
 	ImGui::EndChild();
@@ -279,6 +375,8 @@ void Theme::LoadCustomThemesFromDisk()
 			ReadColor(ui, "accent", t.accent);
 			ReadColor(ui, "accentHovered", t.accentHovered);
 			ReadColor(ui, "accentActive", t.accentActive);
+			t.autoAccentText = ui.value("autoAccentText", true);
+			ReadColor(ui, "accentText", t.accentText);
 			ReadColor(ui, "surface", t.surface);
 			ReadColor(ui, "surfaceHovered", t.surfaceHovered);
 			ReadColor(ui, "border", t.border);
@@ -306,6 +404,22 @@ void Theme::LoadCustomThemesFromDisk()
 			ReadCard(c, "earlyBird1st", t.earlyBird1st);
 			ReadCard(c, "earlyBird2nd", t.earlyBird2nd);
 			ReadCard(c, "earlyBird3rd", t.earlyBird3rd);
+		}
+
+		if (j.contains("background_pattern") && j["background_pattern"].is_object())
+		{
+			const auto& bp = j["background_pattern"];
+			t.bgPattern.enabled = bp.value("enabled", false);
+			t.bgPattern.imageFile = bp.value("imageFile", "");
+			t.bgPattern.iconSize = std::clamp(bp.value("iconSize", 48.0f), 16.0f, 256.0f);
+			t.bgPattern.spacing = std::clamp(bp.value("spacing", 44.0f), 0.0f, 300.0f);
+			t.bgPattern.opacity = std::clamp(bp.value("opacity", 0.12f), 0.0f, 1.0f);
+			t.bgPattern.rotationDeg = std::clamp(bp.value("rotationDeg", 0.0f), -180.0f, 180.0f);
+			t.bgPattern.staggerRows = bp.value("staggerRows", true);
+			t.bgPattern.randomRotation = bp.value("randomRotation", false);
+			t.bgPattern.randomPlacement = bp.value("randomPlacement", false);
+			t.bgPattern.jitter = std::clamp(bp.value("jitter", 0.65f), 0.0f, 1.0f);
+			t.bgPattern.seed = bp.value("seed", 1337u);
 		}
 
 		auto it = std::find_if(themes.begin(), themes.end(),
@@ -345,6 +459,10 @@ void Theme::ApplyToImGui()
 	style.GrabRounding = 4.0f;
 	style.TabRounding = 4.0f;
 
+	const ImVec4 readableAccent = EnsureReadableBg(t.accent, t.surface, t.text);
+	const ImVec4 readableHovered = EnsureReadableBg(t.accentHovered, t.surface, t.text);
+	const ImVec4 readableActive = EnsureReadableBg(t.accentActive, t.surface, t.text);
+
 	colors[ImGuiCol_Text] = t.text;
 	colors[ImGuiCol_TextDisabled] = t.textMuted;
 	colors[ImGuiCol_WindowBg] = t.windowBg;
@@ -357,22 +475,22 @@ void Theme::ApplyToImGui()
 	colors[ImGuiCol_TitleBgCollapsed] = t.titleBar;
 	colors[ImGuiCol_FrameBg] = t.surface;
 	colors[ImGuiCol_FrameBgHovered] = t.surfaceHovered;
-	colors[ImGuiCol_FrameBgActive] = t.accentActive;
+	colors[ImGuiCol_FrameBgActive] = readableActive;
 	colors[ImGuiCol_Button] = t.surface;
-	colors[ImGuiCol_ButtonHovered] = t.accentHovered;
-	colors[ImGuiCol_ButtonActive] = t.accentActive;
+	colors[ImGuiCol_ButtonHovered] = readableHovered;
+	colors[ImGuiCol_ButtonActive] = readableActive;
 	colors[ImGuiCol_CheckMark] = t.accent;
 	colors[ImGuiCol_SliderGrab] = t.accent;
 	colors[ImGuiCol_SliderGrabActive] = t.accentHovered;
 	colors[ImGuiCol_Header] = t.surface;
-	colors[ImGuiCol_HeaderHovered] = t.accentHovered;
-	colors[ImGuiCol_HeaderActive] = t.accentActive;
+	colors[ImGuiCol_HeaderHovered] = readableHovered;
+	colors[ImGuiCol_HeaderActive] = readableActive;
 	colors[ImGuiCol_Separator] = t.border;
 	colors[ImGuiCol_SeparatorHovered] = t.accentHovered;
 	colors[ImGuiCol_SeparatorActive] = t.accent;
 	colors[ImGuiCol_Tab] = t.surface;
-	colors[ImGuiCol_TabHovered] = t.accentHovered;
-	colors[ImGuiCol_TabSelected] = t.accent;
+	colors[ImGuiCol_TabHovered] = readableHovered;
+	colors[ImGuiCol_TabSelected] = readableAccent;
 	colors[ImGuiCol_PlotHistogram] = t.hypeTrainBar;
 	colors[ImGuiCol_ScrollbarBg] = ImVec4(0, 0, 0, 0);
 	colors[ImGuiCol_ScrollbarGrab] = t.surface;
@@ -418,6 +536,8 @@ bool Theme::SaveTheme(const ThemeData& t)
 		{ "accent",         ToHexColor(t.accent) },
 		{ "accentHovered",  ToHexColor(t.accentHovered) },
 		{ "accentActive",   ToHexColor(t.accentActive) },
+		{ "autoAccentText", t.autoAccentText },
+		{ "accentText",     ToHexColor(t.accentText) },
 		{ "surface",        ToHexColor(t.surface) },
 		{ "surfaceHovered", ToHexColor(t.surfaceHovered) },
 		{ "border",         ToHexColor(t.border) },
@@ -443,6 +563,20 @@ bool Theme::SaveTheme(const ThemeData& t)
 		{ "earlyBird1st", CardToJson(t.earlyBird1st) },
 		{ "earlyBird2nd", CardToJson(t.earlyBird2nd) },
 		{ "earlyBird3rd", CardToJson(t.earlyBird3rd) }
+	};
+
+	j["background_pattern"] = {
+		{ "enabled",         t.bgPattern.enabled },
+		{ "imageFile",       t.bgPattern.imageFile },
+		{ "iconSize",        t.bgPattern.iconSize },
+		{ "spacing",         t.bgPattern.spacing },
+		{ "opacity",         t.bgPattern.opacity },
+		{ "rotationDeg",     t.bgPattern.rotationDeg },
+		{ "staggerRows",     t.bgPattern.staggerRows },
+		{ "randomRotation",  t.bgPattern.randomRotation },
+		{ "randomPlacement", t.bgPattern.randomPlacement },
+		{ "jitter",          t.bgPattern.jitter },
+		{ "seed",            t.bgPattern.seed }
 	};
 
 	std::ofstream out(targetPath, std::ios::trunc);
@@ -519,6 +653,41 @@ const std::vector<ThemeData>& Theme::GetAll()
 	return themes;
 }
 
+float Theme::RelativeLuminance(const ImVec4& c)
+{
+	auto linearize = [](float v) {
+		v = std::clamp(v, 0.0f, 1.0f);
+		return (v <= 0.03928f) ? (v / 12.92f) : std::pow((v + 0.055f) / 1.055f, 2.4f);
+	};
+	return 0.2126f * linearize(c.x) + 0.7152f * linearize(c.y) + 0.0722f * linearize(c.z);
+}
+
+float Theme::ContrastRatio(const ImVec4& a, const ImVec4& b)
+{
+	float l1 = RelativeLuminance(a);
+	float l2 = RelativeLuminance(b);
+	if (l1 < l2) { std::swap(l1, l2); }
+	return (l1 + 0.05f) / (l2 + 0.05f);
+}
+
+ImVec4 Theme::ContrastText(const ImVec4& bg)
+{
+	const ThemeData& t = Current();
+
+	ImVec4 darkCandidate(t.windowBg.x * 0.65f, t.windowBg.y * 0.65f, t.windowBg.z * 0.65f, 1.0f);
+	ImVec4 lightCandidate = (RelativeLuminance(t.text) > 0.5f) ? t.text : ImVec4(0.96f, 0.96f, 0.96f, 1.0f);
+
+	return (ContrastRatio(bg, darkCandidate) >= ContrastRatio(bg, lightCandidate))
+		? darkCandidate
+		: lightCandidate;
+}
+
+ImVec4 Theme::AccentText()
+{
+	const ThemeData& t = Current();
+	return t.autoAccentText ? ContrastText(t.accent) : t.accentText;
+}
+
 std::string Theme::Slugify(std::string_view name)
 {
 	std::string slug;
@@ -558,6 +727,31 @@ json Theme::CardToJson(const CardColors& c)
 		{ "background", ToHexColor(c.background) },
 		{ "accent", ToHexColor(c.accent) }
 	};
+}
+
+ImVec4 Theme::EnsureReadableBg(const ImVec4& desiredBg, const ImVec4& safeBase, const ImVec4& textCol, float minRatio)
+{
+	if (ContrastRatio(desiredBg, textCol) >= minRatio)
+	{
+		return desiredBg;
+	}
+
+	for (float k = 0.85f; k >= 0.15f; k -= 0.10f)
+	{
+		ImVec4 candidate(
+			safeBase.x + (desiredBg.x - safeBase.x) * k,
+			safeBase.y + (desiredBg.y - safeBase.y) * k,
+			safeBase.z + (desiredBg.z - safeBase.z) * k,
+			desiredBg.w
+		);
+
+		if (ContrastRatio(candidate, textCol) >= minRatio)
+		{
+			return candidate;
+		}
+	}
+
+	return safeBase;
 }
 
 ImVec4 Theme::ParseHexColor(std::string_view hex, const ImVec4& fallback)

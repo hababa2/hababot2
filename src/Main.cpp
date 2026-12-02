@@ -3,6 +3,7 @@
 #include "Events.hpp"
 #include "SongQueue.hpp"
 #include "SongLibrary.hpp"
+#include "BackgroundPattern.hpp"
 #include "Config.hpp"
 #include "OAuth.hpp"
 #include "Paths.hpp"
@@ -54,6 +55,7 @@ int main()
 	ioc.stop();
 	if (networkThread.joinable()) { networkThread.join(); }
 
+	BackgroundPattern::Shutdown();
 	OAuth::Shutdown();
 	Window::Shutdown();
 	SongLibrary::StopWatcher();

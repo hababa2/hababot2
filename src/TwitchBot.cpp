@@ -342,7 +342,14 @@ asio::awaitable<void> TwitchBot::ConnectToRelay()
 						int limit = Config::data.queue.maxRequestsPerUser;
 						bool isDuplicate = false;
 						bool limitReached = false;
+						bool tooLong = false;
 						size_t queuePos = 0;
+
+						int maxLengthSec = 0;
+						{
+							std::lock_guard<std::mutex> lock(Config::mtx);
+							maxLengthSec = Config::data.queue.maxSongLengthSec;
+						}
 
 						{
 							std::lock_guard<std::mutex> lock(mtx);
@@ -364,6 +371,10 @@ asio::awaitable<void> TwitchBot::ConnectToRelay()
 							{
 								limitReached = true;
 							}
+							else if (maxLengthSec > 0 && lengthMs / 1000 > static_cast<int64_t>(maxLengthSec))
+							{
+								tooLong = true;
+							}
 							else if (!isDuplicate)
 							{
 								SongQueue::songQueue.push_back(SongRequest{ query, requester, lengthMs });
@@ -379,6 +390,16 @@ asio::awaitable<void> TwitchBot::ConnectToRelay()
 								{ "action", "request_failed" },
 								{ "requester", requester },
 								{ "error", "You already have " + std::to_string(limit) + " " + unit + " in the queue!" }
+								}.dump());
+						}
+						else if (tooLong)
+						{
+							std::string limitStr = SongQueue::FormatDuration(static_cast<int64_t>(maxLengthSec) * 1000);
+							std::string songStr = SongQueue::FormatDuration(lengthMs);
+							SendToRelay(nlohmann::json{
+								{ "action", "request_failed" },
+								{ "requester", requester },
+								{ "error", "That song is too long (" + songStr + "). Max allowed length is " + limitStr + "." }
 								}.dump());
 						}
 						else if (isDuplicate)

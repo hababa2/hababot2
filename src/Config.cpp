@@ -130,7 +130,8 @@ bool Config::Load()
 					const auto& q = j["queue"];
 					data.queue.requestsEnabled = q.value("requests_enabled", true);
 					data.queue.queueVisible = q.value("queue_visible", true);
-					data.queue.maxRequestsPerUser = std::max(0, j["queue"].value("maxRequestsPerUser", 2));
+					data.queue.maxRequestsPerUser = std::max(0, q.value("maxRequestsPerUser", 2));
+					data.queue.maxSongLengthSec = std::max(0, q.value("maxSongLengthSec", 0));
 					data.queue.items.clear();
 
 					if (q.contains("items") && q["items"].is_array())
@@ -235,6 +236,7 @@ void Config::Save()
 		{ "requests_enabled", data.queue.requestsEnabled },
 		{ "queue_visible", data.queue.queueVisible },
 		{ "maxRequestsPerUser", data.queue.maxRequestsPerUser },
+		{ "maxSongLengthSec", data.queue.maxSongLengthSec },
 		{ "items", std::move(queueItems) }
 	};
 
@@ -594,12 +596,33 @@ void Config::RenderSettingsWindow()
 					SongQueue::BroadcastState();
 				}
 
-				ImGui::SetNextItemWidth(110.0f);
-				if (ImGui::InputInt("Max Requests / User", &data.queue.maxRequestsPerUser, 1, 1))
+				ImGui::SetNextItemWidth(220.0f);
+				if (ImGui::SliderInt("Max Requests Per User", &data.queue.maxRequestsPerUser, 0, 10))
 				{
-					data.queue.maxRequestsPerUser = std::clamp(data.queue.maxRequestsPerUser, 0, 50);
 					Save();
+					SongQueue::BroadcastState();
 				}
+
+				ImGui::SameLine();
+				ImGui::PushStyleColor(ImGuiCol_Text, Theme::Current().textMuted);
+				ImGui::TextUnformatted("(0 = Unlimited)");
+				ImGui::PopStyleColor();
+
+				int interval = data.queue.maxSongLengthSec / 15;
+				int minutes = data.queue.maxSongLengthSec / 60;
+				int seconds = data.queue.maxSongLengthSec % 60;
+
+				char labelBuf[32];
+				snprintf(labelBuf, 32, "%02d:%02d%%", minutes, seconds);
+
+				ImGui::SetNextItemWidth(220.0f);
+				if (ImGui::SliderInt("Max Song Length", &interval, 0, 120, labelBuf))
+				{
+					data.queue.maxSongLengthSec = interval * 15;
+					Save();
+					SongQueue::BroadcastState();
+				}
+
 				ImGui::SameLine();
 				ImGui::PushStyleColor(ImGuiCol_Text, Theme::Current().textMuted);
 				ImGui::TextUnformatted("(0 = Unlimited)");

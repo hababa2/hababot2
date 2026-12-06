@@ -755,6 +755,20 @@ void SongQueue::AddToQueue(SongRequest&& request)
 		request.lengthMs = SongLibrary::FindSongLengthMs(request.request);
 	}
 
+	int maxLengthSec = 0;
+	{
+		std::lock_guard<std::mutex> lock(Config::mtx);
+		maxLengthSec = Config::data.queue.maxSongLengthSec;
+	}
+
+	if (maxLengthSec > 0 && request.lengthMs / 1000 > static_cast<int64_t>(maxLengthSec))
+	{
+		std::string limitStr = SongQueue::FormatDuration(static_cast<int64_t>(maxLengthSec) * 1000);
+		std::string songStr = SongQueue::FormatDuration(request.lengthMs);
+		TwitchBot::SendMessage("That song is too long (" + songStr + "). Max allowed length is " + limitStr + ".");
+		return;
+	}
+
 	{
 		std::lock_guard<std::mutex> lock(mtx);
 		songQueue.push_back(request);

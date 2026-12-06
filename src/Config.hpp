@@ -48,6 +48,7 @@ struct QueueConfig
 	bool requestsEnabled = true;
 	bool queueVisible = true;
 	int maxRequestsPerUser = 2;
+	int maxSongLengthSec = 0;
 	std::vector<PersistedSongRequest> items;
 };
 
@@ -92,4 +93,5 @@ private:
 
 	friend class TwitchBot;
 	friend class Commands;
+	friend class SongQueue;
 };

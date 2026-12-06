@@ -91,4 +91,5 @@ private:
 	static std::mutex mtx;
 
 	friend class TwitchBot;
+	friend class Commands;
 };

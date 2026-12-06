@@ -10,94 +10,43 @@
 #include <random>
 #include <charconv>
 
+namespace
+{
+	std::string FormatDuration(int64_t ms)
+	{
+		if (ms <= 0) { return ""; }
+		int64_t totalSec = ms / 1000;
+		int64_t hours = totalSec / 3600;
+		int64_t mins = (totalSec % 3600) / 60;
+		int64_t secs = totalSec % 60;
+
+		char buf[32];
+		if (hours > 0)
+		{
+			snprintf(buf, sizeof(buf), "%lld:%02lld:%02lld", hours, mins, secs);
+		}
+		else
+		{
+			snprintf(buf, sizeof(buf), "%lld:%02lld", mins, secs);
+		}
+		return std::string(buf);
+	}
+}
+
 std::unordered_map<std::string, CommandCallback> Commands::commandRegistry;
+
+std::vector<BuiltInCommand> Commands::builtInCommands;
+std::unordered_map<std::string, size_t> Commands::builtInLookup;
 
 void Commands::RegisterCommands()
 {
-	commandRegistry["!hababot2"] = [&](const ChatMessage& msg, const std::vector<std::string>& args) {
-		TwitchBot::SendMessage("Hababot2 is a custom Twitch chat viewer and clone hero song request manager, download for free here: https://github.com/hababa2/hababot2/releases");
-	};
-
-	commandRegistry["!sr"] = [&](const ChatMessage& msg, const std::vector<std::string>& args) {
-		if (!SongQueue::RequestsEnabled())
-		{
-			TwitchBot::SendMessage("The queue is currently closed!");
-			return;
-		}
-
-		if (args.empty())
-		{
-			TwitchBot::SendMessage("Usage: !sr <Artist - Song>");
-			return;
-		}
-
-		std::string cleanQuery;
-
-		for (const ChatSegment& seg : msg.segments)
-		{
-			std::visit([&](auto&& arg) {
-				using T = std::decay_t<decltype(arg)>;
-				if constexpr (std::is_same_v<T, TextSegment>) { cleanQuery += arg.text; }
-			}, seg);
-		}
-
-		size_t cmdPos = cleanQuery.find("!sr");
-		if (cmdPos != std::string::npos) { cleanQuery = cleanQuery.substr(cmdPos + 3); }
-		cmdPos = cleanQuery.find("!request");
-		if (cmdPos != std::string::npos) { cleanQuery = cleanQuery.substr(cmdPos + 8); }
-		cmdPos = cleanQuery.find("!songrequest");
-		if (cmdPos != std::string::npos) { cleanQuery = cleanQuery.substr(cmdPos + 13); }
-
-		cleanQuery.erase(0, cleanQuery.find_first_not_of(" \t"));
-		cleanQuery.erase(cleanQuery.find_last_not_of(" \t") + 1);
-
-		if (cleanQuery.length() < 3)
-		{
-			TwitchBot::SendMessage("Song request is too short, " + msg.displayName);
-			return;
-		}
-
-		SongQueue::AddToQueue({ cleanQuery, msg.displayName });
-	};
-
-	commandRegistry["!songrequest"] = commandRegistry["!sr"];
-	commandRegistry["!request"] = commandRegistry["!sr"];
-
-	commandRegistry["!list"] = [&](const ChatMessage& msg, const std::vector<std::string>& args) {
-		TwitchBot::SendMessage("Browse songs and request from here: https://songs.hababot2.com/" + OAuth::ChannelName());
-	};
-
-	commandRegistry["!songs"] = commandRegistry["!list"];
-
-	commandRegistry["!openrequests"] = [&](const ChatMessage& msg, const std::vector<std::string>& args) {
-		if (!HasCommandPermission(msg, CommandPermission::Moderator)) { return; }
-
-		if (SongQueue::RequestsEnabled())
-		{
-			TwitchBot::SendMessage("Song requests are already open!");
-			return;
-		}
-
-		Config::data.queue.requestsEnabled = true;
-		SongQueue::BroadcastState();
-		SongQueue::SaveToConfig();
-		TwitchBot::SendMessage("Song requests are now OPEN! Use !sr <Artist - Song> or https://songs.hababot2.com/" + OAuth::ChannelName());
-	};
-
-	commandRegistry["!closerequests"] = [&](const ChatMessage& msg, const std::vector<std::string>& args) {
-		if (!HasCommandPermission(msg, CommandPermission::Moderator)) { return; }
-
-		if (!SongQueue::RequestsEnabled())
-		{
-			TwitchBot::SendMessage("Song requests are already closed!");
-			return;
-		}
-
-		Config::data.queue.requestsEnabled = false;
-		SongQueue::BroadcastState();
-		SongQueue::SaveToConfig();
-		TwitchBot::SendMessage("Song requests are now CLOSED!");
-	};
+	RegisterBuiltIn({ "!hababot2" }, "Display basic info about Hababot2", CommandPermission::Everyone, HandleHababot2);
+	RegisterBuiltIn({ "!sr", "!songrequest", "!request"}, "Request a song", CommandPermission::Everyone, HandleSongRequest);
+	RegisterBuiltIn({ "!list", "!songs" }, "View song list and request website", CommandPermission::Everyone, HandleList);
+	RegisterBuiltIn({ "!queue", "!q" }, "View the current song queue", CommandPermission::Everyone, HandleQueue);
+	RegisterBuiltIn({ "!openrequests", "!or"}, "Open the queue for requests", CommandPermission::Moderator, HandleOpenRequests);
+	RegisterBuiltIn({ "!closerequests", "!cr"}, "Close the queue for requests", CommandPermission::Moderator, HandleCloseRequests);
+	RegisterBuiltIn({ "!commands", "!help" }, "List all available commands", CommandPermission::Everyone, HandleCommands);
 
 	for (const auto& [cmd, responseTemplate] : Config::data.customCommands)
 	{
@@ -106,6 +55,340 @@ void Commands::RegisterCommands()
 		{
 			BindCustomCommand(normalized, responseTemplate);
 		}
+	}
+}
+
+void Commands::RegisterBuiltIn(
+	std::vector<std::string> aliases,
+	std::string description,
+	CommandPermission permission,
+	CommandCallback&& handler)
+{
+	size_t idx = builtInCommands.size();
+	for (const std::string& alias : aliases)
+	{
+		std::string key = alias;
+		std::transform(key.begin(), key.end(), key.begin(),
+			[](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+		builtInLookup[key] = idx;
+	}
+
+	builtInCommands.push_back(BuiltInCommand{
+		std::move(aliases),
+		std::move(description),
+		permission,
+		std::move(handler)
+		});
+}
+
+void Commands::HandleHababot2(const ChatMessage& msg, const std::vector<std::string>& args)
+{
+	TwitchBot::SendMessage("Hababot2 is a custom Twitch chat viewer and Clone Hero song request manager, download for free here: https://github.com/hababa2/Hababot2/releases/latest");
+}
+
+void Commands::HandleSongRequest(const ChatMessage& msg, const std::vector<std::string>& args)
+{
+	if (!SongQueue::RequestsEnabled())
+	{
+		TwitchBot::SendMessage("The queue is currently closed!");
+		return;
+	}
+
+	if (args.empty())
+	{
+		TwitchBot::SendMessage("Usage: !sr <Artist - Song>");
+		return;
+	}
+
+	std::string cleanQuery;
+
+	for (const ChatSegment& seg : msg.segments)
+	{
+		std::visit([&](auto&& arg) {
+			using T = std::decay_t<decltype(arg)>;
+			if constexpr (std::is_same_v<T, TextSegment>) { cleanQuery += arg.text; }
+		}, seg);
+	}
+
+	size_t cmdPos = cleanQuery.find("!sr");
+	if (cmdPos != std::string::npos) { cleanQuery = cleanQuery.substr(cmdPos + 3); }
+	cmdPos = cleanQuery.find("!request");
+	if (cmdPos != std::string::npos) { cleanQuery = cleanQuery.substr(cmdPos + 8); }
+	cmdPos = cleanQuery.find("!songrequest");
+	if (cmdPos != std::string::npos) { cleanQuery = cleanQuery.substr(cmdPos + 13); }
+
+	cleanQuery.erase(0, cleanQuery.find_first_not_of(" \t"));
+	cleanQuery.erase(cleanQuery.find_last_not_of(" \t") + 1);
+
+	if (cleanQuery.length() < 3)
+	{
+		TwitchBot::SendMessage("Song request is too short, " + msg.displayName);
+		return;
+	}
+
+	SongQueue::AddToQueue({ cleanQuery, msg.displayName });
+}
+
+void Commands::HandleList(const ChatMessage& msg, const std::vector<std::string>& args)
+{
+	TwitchBot::SendMessage("Browse songs and request from here: https://songs.hababot2.com/" + OAuth::ChannelName());
+}
+
+void Commands::HandleQueue(const ChatMessage& msg, const std::vector<std::string>& args)
+{
+	bool requestsEnabled = true;
+	std::vector<PersistedSongRequest> items;
+
+	{
+		std::lock_guard<std::mutex> lock(Config::mtx);
+		requestsEnabled = Config::data.queue.requestsEnabled;
+		items = Config::data.queue.items;
+	}
+
+	if (items.empty())
+	{
+		if (requestsEnabled)
+		{
+			TwitchBot::SendMessage("The song queue is empty! Use !sr <Artist - Song> to request a song.");
+		}
+		else
+		{
+			TwitchBot::SendMessage("The song queue is currently empty and requests are closed.");
+		}
+		return;
+	}
+
+	int64_t totalMs = 0;
+	bool hasUnknownLen = false;
+	for (const auto& item : items)
+	{
+		if (item.lengthMs > 0) { totalMs += item.lengthMs; }
+		else { hasUnknownLen = true; }
+	}
+
+	std::string header = "Song Queue (" + std::to_string(items.size());
+	if (totalMs > 0)
+	{
+		header += ", " + FormatDuration(totalMs) + (hasUnknownLen ? "+" : "");
+	}
+	header += "): ";
+
+	std::string channel = OAuth::ChannelName();
+	std::transform(channel.begin(), channel.end(), channel.begin(),
+		[](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+	std::string linkSuffix = channel.empty() ? "" : (" | Full queue: https://songs.hababot2.com/" + channel);
+
+	constexpr size_t MaxTwitchLen = 460;
+	constexpr size_t MaxPreviewItems = 5;
+
+	std::string out = header;
+	size_t shown = 0;
+
+	for (size_t i = 0; i < items.size() && i < MaxPreviewItems; ++i)
+	{
+		std::string entry = std::to_string(i + 1) + ". " + items[i].request;
+		if (!items[i].requester.empty())
+		{
+			entry += " (" + items[i].requester + ")";
+		}
+
+		std::string sep = (shown == 0) ? "" : " | ";
+		size_t remainingAfter = items.size() - (i + 1);
+		std::string moreReserve = (remainingAfter > 0) ? (" ... (+" + std::to_string(remainingAfter) + " more)") : "";
+
+		if (shown > 0 && out.size() + sep.size() + entry.size() + moreReserve.size() + linkSuffix.size() > MaxTwitchLen)
+		{
+			break;
+		}
+
+		out += sep + entry;
+		++shown;
+	}
+
+	if (shown < items.size())
+	{
+		out += " ... (+" + std::to_string(items.size() - shown) + " more)";
+	}
+
+	if (!linkSuffix.empty() && out.size() + linkSuffix.size() <= MaxTwitchLen)
+	{
+		out += linkSuffix;
+	}
+
+	TwitchBot::SendMessage(out);
+}
+
+void Commands::HandleOpenRequests(const ChatMessage& msg, const std::vector<std::string>& args)
+{
+	if (!HasCommandPermission(msg, CommandPermission::Moderator)) { return; }
+
+	if (SongQueue::RequestsEnabled())
+	{
+		TwitchBot::SendMessage("Song requests are already open!");
+		return;
+	}
+
+	Config::data.queue.requestsEnabled = true;
+	SongQueue::BroadcastState();
+	SongQueue::SaveToConfig();
+	TwitchBot::SendMessage("Song requests are now OPEN! Use !sr <Artist - Song> or https://songs.hababot2.com/" + OAuth::ChannelName());
+}
+
+void Commands::HandleCloseRequests(const ChatMessage& msg, const std::vector<std::string>& args)
+{
+	if (!HasCommandPermission(msg, CommandPermission::Moderator)) { return; }
+
+	if (!SongQueue::RequestsEnabled())
+	{
+		TwitchBot::SendMessage("Song requests are already closed!");
+		return;
+	}
+
+	Config::data.queue.requestsEnabled = false;
+	SongQueue::BroadcastState();
+	SongQueue::SaveToConfig();
+	TwitchBot::SendMessage("Song requests are now CLOSED!");
+}
+
+void Commands::HandleCommands(const ChatMessage& msg, const std::vector<std::string>& args)
+{
+	std::vector<std::string> builtInEntries;
+	for (const BuiltInCommand& cmd : builtInCommands)
+	{
+		if (cmd.aliases.empty() || cmd.description.empty()) { continue; }
+
+		builtInEntries.push_back(
+			JoinAliases(cmd.aliases) + FormatPermissionTag(cmd.permission) + " - " + cmd.description
+		);
+	}
+
+	struct CustomGroup
+	{
+		CommandPermission permission;
+		std::vector<std::string> aliases;
+	};
+
+	std::unordered_map<std::string, size_t> groupLookup;
+	std::vector<CustomGroup> customGroups;
+
+	{
+		std::lock_guard<std::mutex> lock(Config::mtx);
+		for (const auto& [cmdName, customCmd] : Config::data.customCommands)
+		{
+			if (customCmd.response.empty()) { continue; }
+
+			std::string key = std::to_string(static_cast<int>(customCmd.permission)) + '\0' + customCmd.response;
+			auto [it, inserted] = groupLookup.try_emplace(key, customGroups.size());
+			if (inserted)
+			{
+				customGroups.push_back(CustomGroup{ customCmd.permission,{} });
+			}
+			customGroups[it->second].aliases.push_back(cmdName);
+		}
+	}
+
+	std::vector<std::string> customEntries;
+	customEntries.reserve(customGroups.size());
+	for (auto& group : customGroups)
+	{
+		customEntries.push_back(
+			JoinAliases(std::move(group.aliases)) + FormatPermissionTag(group.permission)
+		);
+	}
+	std::sort(customEntries.begin(), customEntries.end());
+
+	if (builtInEntries.empty() && customEntries.empty())
+	{
+		TwitchBot::SendMessage("No commands available.");
+		return;
+	}
+
+	if (!builtInEntries.empty())
+	{
+		SendChunkedChat(builtInEntries, "Builtin Commands: ");
+	}
+
+	if (!customEntries.empty())
+	{
+		SendChunkedChat(customEntries, "Custom Commands: ");
+	}
+}
+
+std::string Commands::EnsureBang(const std::string& cmd)
+{
+	return cmd.starts_with('!') ? cmd : ("!" + cmd);
+}
+
+std::string Commands::JoinAliases(std::vector<std::string> aliases)
+{
+	for (std::string& a : aliases) { a = EnsureBang(a); }
+
+	std::sort(aliases.begin(), aliases.end(), [](const std::string& a, const std::string& b) {
+		if (a.size() != b.size()) { return a.size() > b.size(); }
+		return a < b;
+	});
+
+	std::string out;
+	for (size_t i = 0; i < aliases.size(); ++i)
+	{
+		if (i > 0) { out += ", "; }
+		out += aliases[i];
+	}
+	return out;
+}
+
+std::string Commands::FormatPermissionTag(CommandPermission perm)
+{
+	if (perm == CommandPermission::Everyone) { return ""; }
+
+	std::string label(Commands::PermissionToString(perm));
+	if (label.empty()) { return ""; }
+
+	std::string lower = label;
+	std::transform(lower.begin(), lower.end(), lower.begin(),
+		[](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+
+	if (lower == "vip")
+	{
+		label = "VIP";
+	}
+	else
+	{
+		label[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(label[0])));
+	}
+
+	return " [" + label + "]";
+}
+
+void Commands::SendChunkedChat(const std::vector<std::string>& entries, const std::string& prefix)
+{
+	constexpr size_t MaxTwitchLen = 450;
+	const std::string sep = " | ";
+
+	std::string current = prefix;
+	bool firstInChunk = true;
+
+	for (const std::string& entry : entries)
+	{
+		size_t needed = entry.size() + (firstInChunk ? 0 : sep.size());
+
+		if (!firstInChunk && current.size() + needed > MaxTwitchLen)
+		{
+			TwitchBot::SendMessage(current);
+			current = entry;
+			firstInChunk = false;
+		}
+		else
+		{
+			if (!firstInChunk) { current += sep; }
+			current += entry;
+			firstInChunk = false;
+		}
+	}
+
+	if (!firstInChunk)
+	{
+		TwitchBot::SendMessage(current);
 	}
 }
 
@@ -123,6 +406,10 @@ void Commands::RunCommand(ChatMessage& msg)
 	if (commandRegistry.contains(command))
 	{
 		commandRegistry[command](msg, args);
+	}
+	else if (builtInLookup.contains(command))
+	{
+		builtInCommands[builtInLookup[command]].handler(msg, args);
 	}
 }
 

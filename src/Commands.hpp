@@ -18,6 +18,14 @@ enum class CommandPermission : int
 	Broadcaster
 };
 
+struct BuiltInCommand
+{
+	std::vector<std::string> aliases;
+	std::string description;
+	CommandPermission permission = CommandPermission::Everyone;
+	CommandCallback handler;
+};
+
 class Commands
 {
 public:
@@ -38,7 +46,25 @@ public:
 	static CommandPermission StringToPermission(std::string_view str);
 
 private:
+	static void RegisterBuiltIn(std::vector<std::string> aliases, std::string description, CommandPermission permission, CommandCallback&& handler);
+
+	static void HandleHababot2(const ChatMessage& msg, const std::vector<std::string>& args);
+	static void HandleSongRequest(const ChatMessage& msg, const std::vector<std::string>& args);
+	static void HandleList(const ChatMessage& msg, const std::vector<std::string>& args);
+	static void HandleQueue(const ChatMessage& msg, const std::vector<std::string>& args);
+	static void HandleCommands(const ChatMessage& msg, const std::vector<std::string>& args);
+	static void HandleOpenRequests(const ChatMessage& msg, const std::vector<std::string>& args);
+	static void HandleCloseRequests(const ChatMessage& msg, const std::vector<std::string>& args);
+
+	static std::string EnsureBang(const std::string& cmd);
+	static std::string JoinAliases(std::vector<std::string> aliases);
+	static std::string FormatPermissionTag(CommandPermission perm);
+	static void SendChunkedChat(const std::vector<std::string>& entries, const std::string& prefix);
+
 	static std::unordered_map<std::string, CommandCallback> commandRegistry;
+
+	static std::vector<BuiltInCommand> builtInCommands;
+	static std::unordered_map<std::string, size_t> builtInLookup;
 
 	friend class TwitchBot;
 };

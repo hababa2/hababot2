@@ -71,7 +71,6 @@ bool OAuth::HasAllRequiredScopes(const nlohmann::json& validateJson)
 		"moderator:read:followers",
 		"moderator:read:shoutouts",
 		"moderator:manage:banned_users",
-		"moderator:manage:test",
 		"moderator:manage:chat_messages",
 	};
 

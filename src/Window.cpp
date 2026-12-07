@@ -25,6 +25,7 @@
 #include <dwmapi.h>
 #include <shobjidl.h>
 #include <shellapi.h>
+#include <commdlg.h>
 
 #pragma comment(lib, "dwmapi.lib")
 #pragma comment(lib, "d3d11.lib")
@@ -474,6 +475,46 @@ std::optional<std::filesystem::path> Window::PickImageFile()
 	ofn.lStructSize = sizeof(ofn);
 	ofn.hwndOwner = hWnd;
 	ofn.lpstrFilter = L"Image Files (*.png;*.jpg;*.jpeg)\0*.png;*.jpg;*.jpeg\0All Files (*.*)\0*.*\0";
+	ofn.lpstrFile = fileBuf;
+	ofn.nMaxFile = MAX_PATH;
+	ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+
+	if (GetOpenFileNameW(&ofn))
+	{
+		return std::filesystem::path(fileBuf);
+	}
+	return std::nullopt;
+}
+
+std::optional<std::filesystem::path> Window::PickThemeExportFile(const std::string& defaultStem)
+{
+	wchar_t fileBuf[MAX_PATH]{};
+	std::wstring initial(defaultStem.begin(), defaultStem.end());
+	initial += L".json";
+	wcsncpy_s(fileBuf, initial.c_str(), _TRUNCATE);
+
+	OPENFILENAMEW ofn{};
+	ofn.lStructSize = sizeof(ofn);
+	ofn.lpstrFilter = L"Hababot2 Theme (*.json)\0*.json\0All Files (*.*)\0*.*\0";
+	ofn.lpstrFile = fileBuf;
+	ofn.nMaxFile = MAX_PATH;
+	ofn.lpstrDefExt = L"json";
+	ofn.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+
+	if (GetSaveFileNameW(&ofn))
+	{
+		return std::filesystem::path(fileBuf);
+	}
+	return std::nullopt;
+}
+
+std::optional<std::filesystem::path> Window::PickThemeImportFile()
+{
+	wchar_t fileBuf[MAX_PATH]{};
+
+	OPENFILENAMEW ofn{};
+	ofn.lStructSize = sizeof(ofn);
+	ofn.lpstrFilter = L"Hababot2 Theme (*.json)\0*.json\0All Files (*.*)\0*.*\0";
 	ofn.lpstrFile = fileBuf;
 	ofn.nMaxFile = MAX_PATH;
 	ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;

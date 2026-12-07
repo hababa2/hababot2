@@ -19,6 +19,98 @@ ThemeData Theme::draftTheme{};
 char Theme::nameBuf[64]{};
 std::string Theme::editorStatus;
 
+namespace
+{
+	std::string Base64Encode(const std::vector<uint8_t>& data)
+	{
+		static constexpr char Table[] =
+			"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+		std::string out;
+		out.reserve(((data.size() + 2) / 3) * 4);
+
+		size_t i = 0;
+		while (i + 2 < data.size())
+		{
+			uint32_t v = (static_cast<uint32_t>(data[i]) << 16)
+				| (static_cast<uint32_t>(data[i + 1]) << 8)
+				| static_cast<uint32_t>(data[i + 2]);
+			out.push_back(Table[(v >> 18) & 0x3F]);
+			out.push_back(Table[(v >> 12) & 0x3F]);
+			out.push_back(Table[(v >> 6) & 0x3F]);
+			out.push_back(Table[v & 0x3F]);
+			i += 3;
+		}
+
+		if (i < data.size())
+		{
+			uint32_t v = static_cast<uint32_t>(data[i]) << 16;
+			if (i + 1 < data.size()) { v |= static_cast<uint32_t>(data[i + 1]) << 8; }
+			out.push_back(Table[(v >> 18) & 0x3F]);
+			out.push_back(Table[(v >> 12) & 0x3F]);
+			out.push_back((i + 1 < data.size()) ? Table[(v >> 6) & 0x3F] : '=');
+			out.push_back('=');
+		}
+		return out;
+	}
+
+	bool Base64Decode(std::string_view input, std::vector<uint8_t>& out)
+	{
+		static constexpr int8_t Dec[256] = {
+			-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+			-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+			-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,62,-1,-1,-1,63,
+			52,53,54,55,56,57,58,59,60,61,-1,-1,-1,-1,-1,-1,
+			-1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9,10,11,12,13,14,
+			15,16,17,18,19,20,21,22,23,24,25,-1,-1,-1,-1,-1,
+			-1,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,
+			41,42,43,44,45,46,47,48,49,50,51,-1,-1,-1,-1,-1,
+			-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+			-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+			-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+			-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+			-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+			-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+			-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+			-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1
+		};
+
+		out.clear();
+		out.reserve((input.size() / 4) * 3);
+
+		int val = 0;
+		int valb = -8;
+		for (unsigned char c : input)
+		{
+			if (c == '=' || std::isspace(c)) { continue; }
+			int8_t d = Dec[c];
+			if (d == -1) { return false; }
+			val = (val << 6) + d;
+			valb += 6;
+			if (valb >= 0)
+			{
+				out.push_back(static_cast<uint8_t>((val >> valb) & 0xFF));
+				valb -= 8;
+			}
+		}
+		return !out.empty();
+	}
+
+	std::string SanitizeImageExt(std::string_view rawExt)
+	{
+		std::string ext;
+		for (unsigned char c : rawExt)
+		{
+			if (std::isalnum(c)) { ext.push_back(static_cast<char>(std::tolower(c))); }
+		}
+		if (ext == "png" || ext == "jpg" || ext == "jpeg" || ext == "webp" || ext == "bmp" || ext == "gif" || ext == "img")
+		{
+			return "." + ext;
+		}
+		return ".png";
+	}
+}
+
 void Theme::Initialize(const std::string& activeThemeName)
 {
 	ReloadThemes();
@@ -88,6 +180,40 @@ void Theme::RenderEditor()
 		if (DeleteTheme(deleteTargetName))
 		{
 			editorStatus = "Theme deleted.";
+		}
+	}
+
+	if (ImGui::Button("Export..."))
+	{
+		std::string stem = Slugify(draftTheme.name.empty() ? "custom_theme" : draftTheme.name);
+		if (auto dst = Window::PickThemeExportFile(stem))
+		{
+			std::string err;
+			if (ExportTheme(draftTheme, *dst, err))
+			{
+				editorStatus = "Exported \"" + draftTheme.name + "\"";
+			}
+			else
+			{
+				editorStatus = err;
+			}
+		}
+	}
+
+	ImGui::SameLine();
+	if (ImGui::Button("Import..."))
+	{
+		if (auto src = Window::PickThemeImportFile())
+		{
+			std::string err;
+			if (ImportTheme(*src, err))
+			{
+				editorStatus = "Imported \"" + themes[activeIndex].name + "\"";
+			}
+			else
+			{
+				editorStatus = err;
+			}
 		}
 	}
 
@@ -358,69 +484,7 @@ void Theme::LoadCustomThemesFromDisk()
 		if (j.is_discarded() || !j.is_object()) { continue; }
 
 		ThemeData t{};
-		t.name = j.value("name", entry.path().stem().string());
-		t.isBuiltIn = false;
-		t.filePath = entry.path();
-
-		if (j.contains("ui") && j["ui"].is_object())
-		{
-			const json& ui = j["ui"];
-			ReadColor(ui, "windowBg", t.windowBg);
-			ReadColor(ui, "popupBg", t.popupBg);
-			ReadColor(ui, "titleBar", t.titleBar);
-			ReadColor(ui, "titleBarText", t.titleBarText);
-			ReadColor(ui, "text", t.text);
-			ReadColor(ui, "textMuted", t.textMuted);
-			ReadColor(ui, "textDeleted", t.textDeleted);
-			ReadColor(ui, "accent", t.accent);
-			ReadColor(ui, "accentHovered", t.accentHovered);
-			ReadColor(ui, "accentActive", t.accentActive);
-			t.autoAccentText = ui.value("autoAccentText", true);
-			ReadColor(ui, "accentText", t.accentText);
-			ReadColor(ui, "surface", t.surface);
-			ReadColor(ui, "surfaceHovered", t.surfaceHovered);
-			ReadColor(ui, "border", t.border);
-			ReadColor(ui, "closeHovered", t.closeHovered);
-			ReadColor(ui, "closeActive", t.closeActive);
-			ReadColor(ui, "hypeTrainBar", t.hypeTrainBar);
-		}
-
-		if (j.contains("cards") && j["cards"].is_object())
-		{
-			const json& c = j["cards"];
-			ReadCard(c, "mention", t.mention);
-			ReadCard(c, "highlighted", t.highlighted);
-			ReadCard(c, "firstChat", t.firstChat);
-			ReadCard(c, "raider", t.raider);
-			ReadCard(c, "returning", t.returning);
-			ReadCard(c, "follow", t.follow);
-			ReadCard(c, "sub", t.sub);
-			ReadCard(c, "gift", t.gift);
-			ReadCard(c, "bits", t.bits);
-			ReadCard(c, "raid", t.raid);
-			ReadCard(c, "redemption", t.redemption);
-			ReadCard(c, "shoutout", t.shoutout);
-			ReadCard(c, "hypeTrain", t.hypeTrain);
-			ReadCard(c, "earlyBird1st", t.earlyBird1st);
-			ReadCard(c, "earlyBird2nd", t.earlyBird2nd);
-			ReadCard(c, "earlyBird3rd", t.earlyBird3rd);
-		}
-
-		if (j.contains("background_pattern") && j["background_pattern"].is_object())
-		{
-			const auto& bp = j["background_pattern"];
-			t.bgPattern.enabled = bp.value("enabled", false);
-			t.bgPattern.imageFile = bp.value("imageFile", "");
-			t.bgPattern.iconSize = std::clamp(bp.value("iconSize", 48.0f), 16.0f, 256.0f);
-			t.bgPattern.spacing = std::clamp(bp.value("spacing", 44.0f), 0.0f, 300.0f);
-			t.bgPattern.opacity = std::clamp(bp.value("opacity", 0.12f), 0.0f, 1.0f);
-			t.bgPattern.rotationDeg = std::clamp(bp.value("rotationDeg", 0.0f), -180.0f, 180.0f);
-			t.bgPattern.staggerRows = bp.value("staggerRows", true);
-			t.bgPattern.randomRotation = bp.value("randomRotation", false);
-			t.bgPattern.randomPlacement = bp.value("randomPlacement", false);
-			t.bgPattern.jitter = std::clamp(bp.value("jitter", 0.65f), 0.0f, 1.0f);
-			t.bgPattern.seed = bp.value("seed", 1337u);
-		}
+		DeserializeTheme(j, entry.path(), t);
 
 		auto it = std::find_if(themes.begin(), themes.end(),
 			[&](const ThemeData& existing) { return existing.name == t.name; });
@@ -523,6 +587,49 @@ bool Theme::SaveTheme(const ThemeData& t)
 		? t.filePath
 		: (dir / (Slugify(t.name) + ".json"));
 
+	json j = SerializeTheme(t);
+
+	std::ofstream out(targetPath, std::ios::trunc);
+	if (!out.is_open()) { return false; }
+	out << j.dump(2);
+	out.close();
+
+	previewActive = false;
+	ReloadThemes();
+	SetActive(t.name);
+	Config::data.themeName = t.name;
+	Config::Save();
+	SyncDraftFromActive();
+	SongQueue::BroadcastTheme();
+	return true;
+}
+
+bool Theme::DeleteTheme(const std::string& themeName)
+{
+	auto it = std::find_if(themes.begin(), themes.end(),
+		[&](const ThemeData& t) { return t.name == themeName; });
+	if (it == themes.end() || it->isBuiltIn || it->filePath.empty()) { return false; }
+
+	std::error_code ec;
+	std::filesystem::remove(it->filePath, ec);
+	if (ec) { return false; }
+
+	previewActive = false;
+	ReloadThemes();
+	if (!SetActive(Config::data.themeName))
+	{
+		activeIndex = 0;
+		ApplyToImGui();
+	}
+	Config::data.themeName = themes[activeIndex].name;
+	Config::Save();
+	SyncDraftFromActive();
+	SongQueue::BroadcastTheme();
+	return true;
+}
+
+json Theme::SerializeTheme(const ThemeData& t)
+{
 	json j;
 	j["name"] = t.name;
 	j["ui"] = {
@@ -579,42 +686,190 @@ bool Theme::SaveTheme(const ThemeData& t)
 		{ "seed",            t.bgPattern.seed }
 	};
 
-	std::ofstream out(targetPath, std::ios::trunc);
-	if (!out.is_open()) { return false; }
-	out << j.dump(2);
-	out.close();
-
-	previewActive = false;
-	ReloadThemes();
-	SetActive(t.name);
-	Config::data.themeName = t.name;
-	Config::Save();
-	SyncDraftFromActive();
-	SongQueue::BroadcastTheme();
-	return true;
+	return std::move(j);
 }
 
-bool Theme::DeleteTheme(const std::string& themeName)
+void Theme::DeserializeTheme(const json& j, const std::filesystem::path& path, ThemeData& out)
 {
-	auto it = std::find_if(themes.begin(), themes.end(),
-		[&](const ThemeData& t) { return t.name == themeName; });
-	if (it == themes.end() || it->isBuiltIn || it->filePath.empty()) { return false; }
+	out.name = j.value("name", path.stem().string());
+	out.isBuiltIn = false;
+	out.filePath = path;
 
-	std::error_code ec;
-	std::filesystem::remove(it->filePath, ec);
-	if (ec) { return false; }
-
-	previewActive = false;
-	ReloadThemes();
-	if (!SetActive(Config::data.themeName))
+	if (j.contains("ui") && j["ui"].is_object())
 	{
-		activeIndex = 0;
-		ApplyToImGui();
+		const json& ui = j["ui"];
+		ReadColor(ui, "windowBg", out.windowBg);
+		ReadColor(ui, "popupBg", out.popupBg);
+		ReadColor(ui, "titleBar", out.titleBar);
+		ReadColor(ui, "titleBarText", out.titleBarText);
+		ReadColor(ui, "text", out.text);
+		ReadColor(ui, "textMuted", out.textMuted);
+		ReadColor(ui, "textDeleted", out.textDeleted);
+		ReadColor(ui, "accent", out.accent);
+		ReadColor(ui, "accentHovered", out.accentHovered);
+		ReadColor(ui, "accentActive", out.accentActive);
+		out.autoAccentText = ui.value("autoAccentText", true);
+		ReadColor(ui, "accentText", out.accentText);
+		ReadColor(ui, "surface", out.surface);
+		ReadColor(ui, "surfaceHovered", out.surfaceHovered);
+		ReadColor(ui, "border", out.border);
+		ReadColor(ui, "closeHovered", out.closeHovered);
+		ReadColor(ui, "closeActive", out.closeActive);
+		ReadColor(ui, "hypeTrainBar", out.hypeTrainBar);
 	}
-	Config::data.themeName = themes[activeIndex].name;
-	Config::Save();
-	SyncDraftFromActive();
-	SongQueue::BroadcastTheme();
+
+	if (j.contains("cards") && j["cards"].is_object())
+	{
+		const json& c = j["cards"];
+		ReadCard(c, "mention", out.mention);
+		ReadCard(c, "highlighted", out.highlighted);
+		ReadCard(c, "firstChat", out.firstChat);
+		ReadCard(c, "raider", out.raider);
+		ReadCard(c, "returning", out.returning);
+		ReadCard(c, "follow", out.follow);
+		ReadCard(c, "sub", out.sub);
+		ReadCard(c, "gift", out.gift);
+		ReadCard(c, "bits", out.bits);
+		ReadCard(c, "raid", out.raid);
+		ReadCard(c, "redemption", out.redemption);
+		ReadCard(c, "shoutout", out.shoutout);
+		ReadCard(c, "hypeTrain", out.hypeTrain);
+		ReadCard(c, "earlyBird1st", out.earlyBird1st);
+		ReadCard(c, "earlyBird2nd", out.earlyBird2nd);
+		ReadCard(c, "earlyBird3rd", out.earlyBird3rd);
+	}
+
+	if (j.contains("background_pattern") && j["background_pattern"].is_object())
+	{
+		const auto& bp = j["background_pattern"];
+		out.bgPattern.enabled = bp.value("enabled", false);
+		out.bgPattern.imageFile = bp.value("imageFile", "");
+		out.bgPattern.iconSize = std::clamp(bp.value("iconSize", 48.0f), 16.0f, 256.0f);
+		out.bgPattern.spacing = std::clamp(bp.value("spacing", 44.0f), 0.0f, 300.0f);
+		out.bgPattern.opacity = std::clamp(bp.value("opacity", 0.12f), 0.0f, 1.0f);
+		out.bgPattern.rotationDeg = std::clamp(bp.value("rotationDeg", 0.0f), -180.0f, 180.0f);
+		out.bgPattern.staggerRows = bp.value("staggerRows", true);
+		out.bgPattern.randomRotation = bp.value("randomRotation", false);
+		out.bgPattern.randomPlacement = bp.value("randomPlacement", false);
+		out.bgPattern.jitter = std::clamp(bp.value("jitter", 0.65f), 0.0f, 1.0f);
+		out.bgPattern.seed = bp.value("seed", 1337u);
+	}
+}
+
+bool Theme::ExportTheme(const ThemeData& t, const std::filesystem::path& outPath, std::string& outError)
+{
+	json j = SerializeTheme(t);
+
+	if (!t.bgPattern.imageFile.empty())
+	{
+		std::filesystem::path imgPath = BackgroundPattern::PatternsDir() / t.bgPattern.imageFile;
+		std::error_code ec;
+		if (std::filesystem::exists(imgPath, ec))
+		{
+			std::ifstream imgIn(imgPath, std::ios::binary | std::ios::ate);
+			if (imgIn.is_open())
+			{
+				std::streamsize size = imgIn.tellg();
+				constexpr std::streamsize MaxPatternBytes = 8 * 1024 * 1024;
+				if (size > 0 && size <= MaxPatternBytes)
+				{
+					std::vector<uint8_t> bytes(static_cast<size_t>(size));
+					imgIn.seekg(0, std::ios::beg);
+					if (imgIn.read(reinterpret_cast<char*>(bytes.data()), size))
+					{
+						j["background_pattern"]["imageData"] = Base64Encode(bytes);
+						j["background_pattern"]["imageExt"] = SanitizeImageExt(imgPath.extension().string());
+					}
+				}
+			}
+		}
+	}
+
+	std::ofstream out(outPath, std::ios::trunc);
+	if (!out.is_open())
+	{
+		outError = "Could not write to export file.";
+		return false;
+	}
+
+	out << j.dump(2);
+	return out.good();
+}
+
+bool Theme::ImportTheme(const std::filesystem::path& inPath, std::string& outError)
+{
+	std::ifstream in(inPath);
+	if (!in.is_open())
+	{
+		outError = "Could not open theme file.";
+		return false;
+	}
+
+	json j = json::parse(in, nullptr, false);
+	if (j.is_discarded() || !j.is_object() || (!j.contains("ui") && !j.contains("cards")))
+	{
+		outError = "File is not a valid Hababot2 theme.";
+		return false;
+	}
+
+	ThemeData imported{};
+	DeserializeTheme(j, inPath, imported);
+
+	if (imported.name.empty()) { imported.name = "Imported Theme"; }
+	imported.isBuiltIn = false;
+	imported.filePath.clear();
+
+	for (const ThemeData& existing : themes)
+	{
+		if (existing.isBuiltIn && existing.name == imported.name)
+		{
+			imported.name += " (Imported)";
+			break;
+		}
+	}
+
+	if (j.contains("background_pattern") && j["background_pattern"].is_object())
+	{
+		const json& bp = j["background_pattern"];
+		if (bp.contains("imageData") && bp["imageData"].is_string())
+		{
+			const std::string& b64 = bp["imageData"].get_ref<const std::string&>();
+			std::vector<uint8_t> bytes;
+			if (!b64.empty() && Base64Decode(b64, bytes))
+			{
+				std::string rawExt = bp.value("imageExt",
+					std::filesystem::path(imported.bgPattern.imageFile).extension().string());
+				std::string ext = SanitizeImageExt(rawExt);
+
+				std::string filename = Slugify(imported.name) + "_" + std::to_string(GetTickCount64()) + ext;
+				std::filesystem::path dst = BackgroundPattern::PatternsDir() / filename;
+
+				std::ofstream imgOut(dst, std::ios::binary | std::ios::trunc);
+				if (imgOut.is_open() && imgOut.write(reinterpret_cast<const char*>(bytes.data()),
+					static_cast<std::streamsize>(bytes.size())))
+				{
+					imported.bgPattern.imageFile = std::move(filename);
+				}
+				else
+				{
+					imported.bgPattern.imageFile.clear();
+					imported.bgPattern.enabled = false;
+				}
+			}
+		}
+		else if (!imported.bgPattern.imageFile.empty())
+		{
+			imported.bgPattern.imageFile =
+				std::filesystem::path(imported.bgPattern.imageFile).filename().string();
+		}
+	}
+
+	if (!SaveTheme(imported))
+	{
+		outError = "Failed to save imported theme.";
+		return false;
+	}
+
 	return true;
 }
 

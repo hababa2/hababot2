@@ -40,6 +40,8 @@ public:
 	static std::string OpenFileBrowser();
 	static std::string OpenFolderBrowser();
 	static std::optional<std::filesystem::path> PickImageFile();
+	static std::optional<std::filesystem::path> PickThemeExportFile(const std::string& defaultStem);
+	static std::optional<std::filesystem::path> PickThemeImportFile();
 	static void OpenUrl(std::string url);
 
 	static ID3D11Device* GetDevice();

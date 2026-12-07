@@ -120,6 +120,11 @@ public:
 	static bool SaveTheme(const ThemeData& theme);
 	static bool DeleteTheme(const std::string& themeName);
 
+	static json SerializeTheme(const ThemeData& t);
+	static void DeserializeTheme(const json& j, const std::filesystem::path& path, ThemeData& out);
+	static bool ExportTheme(const ThemeData& t, const std::filesystem::path& outPath, std::string& outError);
+	static bool ImportTheme(const std::filesystem::path& inPath, std::string& outError);
+
 private:
 	static void RegisterBuiltInThemes();
 	static void LoadCustomThemesFromDisk();

@@ -581,6 +581,76 @@ void Config::RenderSettingsWindow()
 
 				ImGui::Spacing();
 				ImGui::PushFont(TwitchBot::boldFont);
+				ImGui::TextUnformatted("Twitch Account");
+				ImGui::PopFont();
+				ImGui::Separator();
+				ImGui::Spacing();
+
+				const bool outdatedAuth = OAuth::needsReauth.load();
+				std::string channel = OAuth::ChannelName();
+
+				if (!channel.empty())
+				{
+					ImGui::AlignTextToFramePadding();
+					ImGui::Text("Connected as %s", OAuth::ChannelName().c_str());
+					ImGui::SameLine();
+				}
+
+				if (outdatedAuth)
+				{
+					ImGui::PushStyleColor(ImGuiCol_Button, Theme::Current().accent);
+					ImGui::PushStyleColor(ImGuiCol_Text, Theme::AccentText());
+					if (ImGui::Button("Reconnect Twitch (Permissions Outdated)"))
+					{
+						OAuth::Reconnect();
+					}
+					ImGui::PopStyleColor(2);
+
+					ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.78f, 0.35f, 1.0f));
+					ImGui::TextWrapped("New features require updated Twitch permissions. Reconnect to grant access.");
+					ImGui::PopStyleColor();
+				}
+				else
+				{
+					if (ImGui::Button("Reconnect Twitch"))
+					{
+						OAuth::Reconnect();
+					}
+				}
+
+				ImGui::Spacing();
+				ImGui::PushFont(TwitchBot::boldFont);
+				ImGui::TextUnformatted("General");
+				ImGui::PopFont();
+				ImGui::Separator();
+				ImGui::Spacing();
+
+				if (ImGui::Checkbox("Always on Top", &data.window.alwaysOnTop))
+				{
+					Window::SetAlwaysOnTop(data.window.alwaysOnTop);
+					Save();
+				}
+
+				if (ImGui::Checkbox("Queue Always on Top", &data.window.queueAlwaysOnTop))
+				{
+					Save();
+				}
+
+				float opacityPct = data.window.backgroundOpacity * 100.0f;
+				ImGui::SetNextItemWidth(220.0f);
+				if (ImGui::SliderFloat("Background Opacity", &opacityPct, 0.0f, 100.0f, "%.0f%%"))
+				{
+					data.window.backgroundOpacity = std::clamp(opacityPct / 100.0f, 0.0f, 1.0f);
+					ImGui::GetStyle().Colors[ImGuiCol_WindowBg].w = data.window.backgroundOpacity;
+				}
+				if (ImGui::IsItemDeactivatedAfterEdit())
+				{
+					SongQueue::BroadcastTheme();
+					Save();
+				}
+
+				ImGui::Spacing();
+				ImGui::PushFont(TwitchBot::boldFont);
 				ImGui::TextUnformatted("Song Queue");
 				ImGui::PopFont();
 				ImGui::Separator();
@@ -630,43 +700,11 @@ void Config::RenderSettingsWindow()
 
 				ImGui::Spacing();
 				ImGui::PushFont(TwitchBot::boldFont);
-				ImGui::TextUnformatted("General");
-				ImGui::PopFont();
-				ImGui::Separator();
-				ImGui::Spacing();
-
-				if (ImGui::Checkbox("Always on Top", &data.window.alwaysOnTop))
-				{
-					Window::SetAlwaysOnTop(data.window.alwaysOnTop);
-					Save();
-				}
-
-				if (ImGui::Checkbox("Queue Always on Top", &data.window.queueAlwaysOnTop))
-				{
-					Save();
-				}
-
-				float opacityPct = data.window.backgroundOpacity * 100.0f;
-				ImGui::SetNextItemWidth(220.0f);
-				if (ImGui::SliderFloat("Background Opacity", &opacityPct, 0.0f, 100.0f, "%.0f%%"))
-				{
-					data.window.backgroundOpacity = std::clamp(opacityPct / 100.0f, 0.0f, 1.0f);
-					ImGui::GetStyle().Colors[ImGuiCol_WindowBg].w = data.window.backgroundOpacity;
-				}
-				if (ImGui::IsItemDeactivatedAfterEdit())
-				{
-					SongQueue::BroadcastTheme();
-					Save();
-				}
-
-				ImGui::Spacing();
-				ImGui::PushFont(TwitchBot::boldFont);
 				ImGui::TextUnformatted("OBS Browser Sources");
 				ImGui::PopFont();
 				ImGui::Separator();
 				ImGui::Spacing();
 
-				std::string channel = OAuth::ChannelName();
 				std::transform(channel.begin(), channel.end(), channel.begin(),
 					[](unsigned char c) { return static_cast<char>(std::tolower(c)); });
 
@@ -681,6 +719,71 @@ void Config::RenderSettingsWindow()
 					const std::string base = "https://songs.hababot2.com/" + channel;
 					RenderCopyUrlRow("obs_np", "Now Playing Overlay", base + "/now-playing", "(Recommended: 500x140)");
 					RenderCopyUrlRow("obs_queue", "Song Queue Overlay", base + "/queue", "(Recommended: 400x450)");
+				}
+
+				ImGui::Spacing();
+				ImGui::PushFont(TwitchBot::boldFont);
+				ImGui::TextUnformatted("Early Bird Redeem");
+				ImGui::PopFont();
+				ImGui::Separator();
+				ImGui::Spacing();
+
+				ImGui::PushStyleColor(ImGuiCol_Text, Theme::Current().textMuted);
+				ImGui::TextWrapped(
+					"Automatically tracks 1st, 2nd, and 3rd redemptions of a Twitch Channel Points "
+					"reward named \"Early Bird\" each stream (3 per stream, 1 per user)."
+				);
+				ImGui::PopStyleColor();
+				ImGui::Spacing();
+
+				static int earlyBirdCost = 1;
+				const RewardCreateState createState = OAuth::earlyBirdCreateState.load();
+				const bool isCreating = (createState == RewardCreateState::Creating);
+
+				ImGui::SetNextItemWidth(100.0f);
+				if (ImGui::InputInt("Point Cost##EarlyBirdCost", &earlyBirdCost, 10, 100))
+				{
+					earlyBirdCost = std::clamp(earlyBirdCost, 1, 1000000);
+				}
+
+				ImGui::BeginDisabled(isCreating || channel.empty());
+				if (ImGui::Button(isCreating ? "Creating..." : "Create \"Early Bird\" Reward"))
+				{
+					OAuth::CreateEarlyBirdRewardAsync(earlyBirdCost);
+				}
+				ImGui::EndDisabled();
+
+				if (!channel.empty())
+				{
+					ImGui::SameLine();
+					if (ImGui::Button("Open Twitch Rewards"))
+					{
+						std::string url = "https://dashboard.twitch.tv/u/" + channel + "/viewer-rewards/channel-points/rewards";
+						Window::OpenUrl(url);
+					}
+				}
+
+				std::string createStatus = OAuth::GetEarlyBirdCreateStatus();
+				if (!createStatus.empty())
+				{
+					ImVec4 statusCol = Theme::Current().textMuted;
+					if (createState == RewardCreateState::Success) { statusCol = ImVec4(0.35f, 0.85f, 0.50f, 1.0f); }
+					else if (createState == RewardCreateState::Error) { statusCol = ImVec4(1.0f, 0.45f, 0.45f, 1.0f); }
+
+					ImGui::PushStyleColor(ImGuiCol_Text, statusCol);
+					ImGui::TextWrapped("%s", createStatus.c_str());
+					ImGui::PopStyleColor();
+				}
+
+				if (createState == RewardCreateState::Error && OAuth::needsReauth.load())
+				{
+					ImGui::PushStyleColor(ImGuiCol_Button, Theme::Current().accent);
+					ImGui::PushStyleColor(ImGuiCol_Text, Theme::AccentText());
+					if (ImGui::Button("Reconnect Twitch Now##EarlyBirdReauth"))
+					{
+						OAuth::Reconnect();
+					}
+					ImGui::PopStyleColor(2);
 				}
 
 				ImGui::Spacing();

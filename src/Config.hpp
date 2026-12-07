@@ -94,4 +94,5 @@ private:
 	friend class TwitchBot;
 	friend class Commands;
 	friend class SongQueue;
+	friend class OAuth;
 };

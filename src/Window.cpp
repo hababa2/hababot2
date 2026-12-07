@@ -670,7 +670,7 @@ LRESULT __stdcall Window::WindowsMessageProc(HWND hWnd, UINT msg, WPARAM wParam,
 		ScreenToClient(hWnd, &clientPt);
 
 		const int titleBarHeight = static_cast<int>(std::lround(32.0f * dpiScale));
-		const int titleBarButtonsWidth = static_cast<int>(std::lround(160.0f * dpiScale)) + titleBarExtraWidth;
+		const int titleBarButtonsWidth = titleBarExtraWidth;
 
 		if (clientPt.y >= 0 && clientPt.y < titleBarHeight)
 		{

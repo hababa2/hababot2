@@ -61,6 +61,7 @@ struct CustomCommand
 struct ConfigSettings
 {
 	bool setupComplete = false;
+	std::string lastSeenVersion;
 	std::string currentSongPath;
 	std::vector<std::string> songFolders;
 	std::unordered_map<std::string, CustomCommand> customCommands;

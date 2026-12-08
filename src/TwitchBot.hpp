@@ -185,6 +185,11 @@ public:
 	static void BanUser(const std::string& targetUserId, int durationSeconds = 0, const std::string& reason = "Spam bot");
 	static void DeleteChatMessage(const std::string& messageId);
 
+	static ImFont* font;
+	static ImFont* boldFont;
+	static ImFont* italicFont;
+	static ImFont* headerFont;
+
 private:
 	static void Start();
 
@@ -235,11 +240,6 @@ private:
 	static std::atomic<bool> relayConnected;
 	static std::mutex mtx;
 	static TwitchUser bot;
-
-	static ImFont* font;
-	static ImFont* boldFont;
-	static ImFont* italicFont;
-	static ImFont* headerFont;
 
 	static asio::io_context* ioc;
 	static websocket::stream<beast::ssl_stream<asio::ip::tcp::socket>>* ws;

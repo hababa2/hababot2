@@ -126,6 +126,7 @@ normaliz.lib
     <ClCompile Include="imgui\imgui_tables.cpp" />
     <ClCompile Include="imgui\imgui_widgets.cpp" />
     <ClCompile Include="src\BackgroundPattern.cpp" />
+    <ClCompile Include="src\PatchNotes.cpp" />
     <ClCompile Include="src\Paths.cpp" />
     <ClCompile Include="src\Theme.cpp" />
     <ClCompile Include="src\Badges.cpp" />
@@ -215,6 +216,7 @@ normaliz.lib
     <ClInclude Include="src\Events.hpp" />
     <ClInclude Include="src\json.hpp" />
     <ClInclude Include="src\OAuth.hpp" />
+    <ClInclude Include="src\PatchNotes.hpp" />
     <ClInclude Include="src\Paths.hpp" />
     <ClInclude Include="src\Queue.hpp" />
     <ClInclude Include="src\SongLibrary.hpp" />

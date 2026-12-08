@@ -4,6 +4,7 @@
 #include "Window.hpp"
 #include "SongLibrary.hpp"
 #include "BackgroundPattern.hpp"
+#include "PatchNotes.hpp"
 #include "SongQueue.hpp"
 #include "Updater.hpp"
 #include "Theme.hpp"
@@ -53,6 +54,7 @@ bool Config::Load()
 				nlohmann::json j = nlohmann::json::parse(rawJson);
 
 				data.setupComplete = j.value("setup_complete", true);
+				data.lastSeenVersion = j.value("lastSeenVersion", "");
 
 				if (j.contains("currentSongPath")) { data.currentSongPath = j["currentSongPath"]; }
 
@@ -169,6 +171,7 @@ void Config::Save()
 
 	nlohmann::json j;
 	j["setup_complete"] = data.setupComplete;
+	j["lastSeenVersion"] = data.lastSeenVersion;
 	j["currentSongPath"] = data.currentSongPath;
 	j["songs"]["folders"] = data.songFolders;
 	j["custom_commands"] = nlohmann::json::object();
@@ -577,6 +580,12 @@ void Config::RenderSettingsWindow()
 				else if (Updater::State() == UpdateState::Downloading)
 				{
 					ImGui::Text("Updating... %d%%", Updater::DownloadProgress());
+				}
+
+				ImGui::SameLine();
+				if (ImGui::Button("Patch Notes"))
+				{
+					PatchNotes::OpenAll();
 				}
 
 				ImGui::Spacing();

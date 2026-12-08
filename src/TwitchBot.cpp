@@ -8,6 +8,7 @@
 #include "SongQueue.hpp"
 #include "SongLibrary.hpp"
 #include "BackgroundPattern.hpp"
+#include "PatchNotes.hpp"
 #include "Commands.hpp"
 #include "Window.hpp"
 #include "Theme.hpp"
@@ -63,6 +64,7 @@ void TwitchBot::Initialize(asio::io_context& ioc_, asio::ssl::context& ctx_)
 	ioc = &ioc_;
 	ws = new websocket::stream<beast::ssl_stream<asio::ip::tcp::socket>>(ioc_, ctx_);
 
+	PatchNotes::CheckOnStartup(APP_VERSION);
 	LoadFonts();
 	SongLibrary::Initialize();
 	SongQueue::LoadDefaultAlbumArt();
@@ -880,6 +882,7 @@ void TwitchBot::Render()
 	if (!needsOnboarding)
 	{
 		Config::RenderSettingsWindow();
+		PatchNotes::Render();
 		if (Config::data.window.detachQueueWindow)
 		{
 			RenderQueueWindow();

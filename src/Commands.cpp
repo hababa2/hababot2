@@ -394,6 +394,8 @@ void Commands::SendChunkedChat(const std::vector<std::string>& entries, const st
 
 void Commands::RunCommand(ChatMessage& msg)
 {
+	if (msg.isFromSharedChat) { return; }
+
 	std::istringstream iss(msg.text);
 	std::string command;
 	iss >> command;

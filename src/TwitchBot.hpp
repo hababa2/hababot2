@@ -104,6 +104,8 @@ struct ChatMessage
 
 	std::string targetMsgId;
 	std::string targetUserId;
+	std::string roomId;
+	std::string sourceRoomId;
 	std::string autoModReason;
 	bool isDeleted = false;
 	bool isAction = false;
@@ -136,6 +138,7 @@ struct ChatMessage
 	bool returning = false;
 	bool subscriber = false;
 	bool broadcaster = false;
+	bool isFromSharedChat = false;
 
 	std::string badgeInfo;
 	std::string rawBadgesTag;
@@ -166,6 +169,12 @@ struct ParsedLink
 {
 	LinkSegment segment;
 	size_t consumedLen = 0;
+};
+
+struct SharedChannelInfo
+{
+	std::string displayName;
+	std::string avatarUrl;
 };
 
 struct TwitchTokens;
@@ -223,6 +232,9 @@ private:
 	static std::string NormalizeForSpamCheck(std::string_view input);
 	static awaitable<void> WriteLoop();
 
+	static SharedChannelInfo GetSharedChannelInfo(const std::string& roomId);
+	static void RequestSharedChannelInfoAsync(const std::string& roomId);
+
 	static size_t Utf8CharLen(unsigned char c);
 	static size_t NextFittingChunk(std::string_view sv, float maxWidth);
 
@@ -254,6 +266,10 @@ private:
 	static std::deque<ChatMessage> chatHistory;
 	static RaidTrackerState activeRaid;
 	static HypeTrainState hypeTrain;
+
+	static std::mutex sharedChannelMtx;
+	static std::unordered_map<std::string, SharedChannelInfo> sharedChannels;
+	static std::unordered_set<std::string> sharedChannelPending;
 
 	static int earlyBirdCount;
 

@@ -11,9 +11,106 @@
 void Debug::RenderDebugTools()
 {
 #if defined(_DEBUG)
-	static int debugGiftCounter = 1;
+	static constexpr const char* MyChannelId = "97716646";
+	static constexpr const char* PartnerChannelId = "72326850";
+	static bool sharedChatToggle = false;
 
-	ImGui::BeginChild("DebugRegion", ImVec2(0, 100), false);
+	if (ImGui::IsKeyPressed(ImGuiKey_S, false) && ImGui::GetIO().KeyAlt)
+	{
+		sharedChatToggle = !sharedChatToggle;
+	}
+
+	const bool sendAsShared = sharedChatToggle || ImGui::GetIO().KeyShift;
+
+	ImGui::BeginChild("DebugRegion", ImVec2(0, 135), false);
+
+	ImGui::Checkbox("Send as Shared Chat (Hold Shift or Alt+S)", &sharedChatToggle);
+	if (sendAsShared)
+	{
+		ImGui::SameLine();
+		ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.78f, 0.35f, 1.0f));
+		ImGui::TextUnformatted("[SHARED CHAT ACTIVE]");
+		ImGui::PopStyleColor();
+	}
+
+	auto DispatchEvent = [&](const std::string& rawJson) {
+		auto j = nlohmann::json::parse(rawJson, nullptr, false);
+		if (j.is_discarded() || !j.contains("payload") || !j["payload"].contains("event"))
+		{
+			Events::ParseMessage(rawJson);
+			return;
+		}
+
+		auto& meta = j["metadata"];
+		auto& ev = j["payload"]["event"];
+		std::string subType = meta.value("subscription_type", "");
+
+		ev["broadcaster_user_id"] = MyChannelId;
+
+		if (sendAsShared)
+		{
+			std::string partnerName = TwitchBot::GetSharedChannelInfo(PartnerChannelId).displayName;
+			if (partnerName.empty())
+			{
+				TwitchBot::RequestSharedChannelInfoAsync(PartnerChannelId);
+				partnerName = "PartnerChannel";
+			}
+
+			if (subType == "channel.raid")
+			{
+				std::string raiderName = ev.value("from_broadcaster_user_name", "Cool_User");
+				int viewers = ev.value("viewers", 9001);
+
+				meta["subscription_type"] = "channel.chat.notification";
+				ev = {
+					{ "broadcaster_user_id", MyChannelId },
+					{ "source_broadcaster_user_id", PartnerChannelId },
+					{ "source_broadcaster_user_name", partnerName },
+					{ "notice_type", "shared_chat_raid" },
+					{ "shared_chat_raid",{
+						{ "user_name", raiderName },
+						{ "viewer_count", viewers }
+					} }
+				};
+			}
+			else
+			{
+				ev["source_broadcaster_user_id"] = PartnerChannelId;
+				ev["source_broadcaster_user_name"] = partnerName;
+
+				if (subType == "channel.chat.notification" && ev.contains("notice_type") && ev["notice_type"].is_string())
+				{
+					std::string nt = ev["notice_type"].get<std::string>();
+					if (!nt.starts_with("shared_chat_"))
+					{
+						ev["notice_type"] = "shared_chat_" + nt;
+					}
+				}
+			}
+		}
+
+		Events::ParseMessage(j.dump());
+	};
+
+	auto DispatchIrc = [&](std::string rawIrc) {
+		std::string roomTags = std::string("room-id=") + MyChannelId + ";";
+		if (sendAsShared)
+		{
+			roomTags += std::string("source-room-id=") + PartnerChannelId + ";";
+		}
+
+		if (rawIrc.starts_with('@'))
+		{
+			rawIrc.insert(1, roomTags);
+		}
+
+		if (std::optional<ChatMessage> parsed = TwitchBot::ParseMsg(rawIrc))
+		{
+			TwitchBot::chatQueue.Push(std::move(parsed.value()));
+		}
+	};
+
+	static int debugGiftCounter = 1;
 
 	if (ImGui::CollapsingHeader("Debug & Testing"))
 	{
@@ -42,7 +139,7 @@ void Debug::RenderDebugTools()
 				}
 			})";
 
-			Events::ParseMessage(json);
+			DispatchEvent(json);
 		}
 
 		ImGui::SameLine();
@@ -79,7 +176,7 @@ void Debug::RenderDebugTools()
 				}
 			})";
 
-			Events::ParseMessage(json);
+			DispatchEvent(json);
 		}
 
 		ImGui::SameLine();
@@ -110,7 +207,7 @@ void Debug::RenderDebugTools()
 				}
 			})";
 
-			Events::ParseMessage(json);
+			DispatchEvent(json);
 		}
 
 		ImGui::SameLine();
@@ -140,7 +237,7 @@ void Debug::RenderDebugTools()
 				}
 			})";
 
-			Events::ParseMessage(json);
+			DispatchEvent(json);
 		}
 
 		ImGui::SameLine();
@@ -195,8 +292,8 @@ void Debug::RenderDebugTools()
 				}
 			})";
 
-			Events::ParseMessage(summaryJson);
-			Events::ParseMessage(recipientJson);
+			DispatchEvent(summaryJson);
+			DispatchEvent(recipientJson);
 		}
 
 		ImGui::SameLine();
@@ -228,7 +325,7 @@ void Debug::RenderDebugTools()
 				}
 			})";
 
-			Events::ParseMessage(summaryJson);
+			DispatchEvent(summaryJson);
 
 			const std::vector<std::string> recipients = {
 				"ViewerOne", "ViewerTwo", "ViewerThree", "ViewerFour", "ViewerFive"
@@ -259,7 +356,7 @@ void Debug::RenderDebugTools()
 					}
 				})";
 
-				Events::ParseMessage(recJson);
+				DispatchEvent(recJson);
 			}
 		}
 
@@ -292,7 +389,7 @@ void Debug::RenderDebugTools()
 				}
 			})";
 
-			Events::ParseMessage(summaryJson);
+			DispatchEvent(summaryJson);
 
 			const std::vector<std::string> recipients(50, "Viewer");
 
@@ -321,7 +418,7 @@ void Debug::RenderDebugTools()
 					}
 				})";
 
-				Events::ParseMessage(recJson);
+				DispatchEvent(recJson);
 			}
 		}
 
@@ -361,21 +458,27 @@ void Debug::RenderDebugTools()
 			    }
 			})";
 
-			Events::ParseMessage(followJson);
+			DispatchEvent(followJson);
 		}
 
 		ImGui::SameLine();
 
 		if (ImGui::Button("Test First Chat"))
 		{
-			std::string_view fakeFirstIrc =
+			DispatchIrc(
 				"@badge-info=;badges=;color=#9146FF;display-name=NewViewer123;emotes=;first-msg=1;id=test-id-1;user-id=99999 "
-				":newviewer123!newviewer123@newviewer123.tmi.twitch.tv PRIVMSG #channel :Hey everyone, first time catching a stream!\r\n";
+				":newviewer123!newviewer123@newviewer123.tmi.twitch.tv PRIVMSG #channel :Hey everyone, first time catching a stream!\r\n"
+			);
+		}
 
-			if (std::optional<ChatMessage> parsed = TwitchBot::ParseMsg(fakeFirstIrc))
-			{
-				TwitchBot::chatQueue.Push(std::move(parsed.value()));
-			}
+		ImGui::SameLine();
+
+		if (ImGui::Button("Test !commands"))
+		{
+			DispatchIrc(
+				"@badge-info=;badges=;color=#00CED1;display-name=SharedChatter;emotes=;id=test-cmd-1;user-id=88888 "
+				":sharedchatter!sharedchatter@sharedchatter.tmi.twitch.tv PRIVMSG #channel :!commands\r\n"
+			);
 		}
 
 		ImGui::SameLine();
@@ -422,7 +525,7 @@ void Debug::RenderDebugTools()
 			    }
 			})";
 
-			Events::ParseMessage(shoutoutJson);
+			DispatchEvent(shoutoutJson);
 		}
 
 		ImGui::SameLine();
@@ -462,7 +565,7 @@ void Debug::RenderDebugTools()
 			    }
 			})";
 
-			Events::ParseMessage(raidJson);
+			DispatchEvent(raidJson);
 		}
 
 		ImGui::SameLine();
@@ -512,7 +615,7 @@ void Debug::RenderDebugTools()
 				}
 			})";
 
-			Events::ParseMessage(earlyBirdJson);
+			DispatchEvent(earlyBirdJson);
 		}
 
 		ImGui::SameLine();
@@ -547,7 +650,7 @@ void Debug::RenderDebugTools()
 				}
 			})";
 
-			Events::ParseMessage(json);
+			DispatchEvent(json);
 		}
 
 		ImGui::SameLine();
@@ -576,7 +679,7 @@ void Debug::RenderDebugTools()
 				}
 			})";
 
-			Events::ParseMessage(json);
+			DispatchEvent(json);
 		}
 
 		ImGui::SameLine();
@@ -604,7 +707,7 @@ void Debug::RenderDebugTools()
 				}
 			})";
 
-			Events::ParseMessage(json);
+			DispatchEvent(json);
 		}
 	}
 

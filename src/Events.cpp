@@ -212,7 +212,7 @@ void Events::ParseMessage(const std::string& rawJson)
 			else if (subType == "channel.hype_train.begin")
 			{
 				TwitchBot::hypeTrain.isActive = true;
-				
+
 				int newLevel = event["level"].get<int>();
 				int newProgress = event["progress"].get<int>();
 				int newGoal = event["goal"].get<int>();
@@ -288,198 +288,232 @@ void Events::ParseMessage(const std::string& rawJson)
 void Events::ProcessChatNotification(const JsonType& event)
 {
 	std::string noticeType = JsonStr(event, "notice_type");
-	bool isAnon = JsonBool(event, "chatter_is_anonymous");
-	std::string chatterName = isAnon ? "Anonymous" : JsonStr(event, "chatter_user_name", "Someone");
+	std::string broadcasterId = JsonStr(event, "broadcaster_user_id");
+	std::string sourceBroadcasterId = JsonStr(event, "source_broadcaster_user_id");
 
-	ChatMessage msg{};
-	msg.userId = JsonStr(event, "chatter_user_id");
-	msg.username = JsonStr(event, "chatter_user_login");
-	msg.displayName = chatterName;
-	msg.colorHex = JsonStr(event, "color", "#9146FF");
+	const bool isFromOtherChannel = !sourceBroadcasterId.empty() && sourceBroadcasterId != broadcasterId;
+	const bool isSharedNotice = noticeType.starts_with("shared_chat_");
 
-	if (noticeType == "sub" && event.contains("sub") && event["sub"].is_object())
+	if (isFromOtherChannel || isSharedNotice)
 	{
-		msg.cardType = ChatCardType::Sub;
-		const auto& sub = event["sub"];
-		std::string tier = FormatTier(sub);
-		int duration = JsonInt(sub, "duration_months", 1);
-
-		msg.headerText = "New Sub • " + tier;
-		if (duration > 1)
+		if (noticeType == "shared_chat_raid" && isFromOtherChannel && event.contains("shared_chat_raid") && event["shared_chat_raid"].is_object())
 		{
-			msg.headerText += " (" + std::to_string(duration) + " Months)";
+			const auto& raid = event["shared_chat_raid"];
+			std::string raiderName = JsonStr(raid, "user_name", "Someone");
+			int viewerCount = JsonInt(raid, "viewer_count", 0);
+			std::string targetChannel = JsonStr(event, "source_broadcaster_user_name", "another channel");
+
+			ChatMessage alertMsg{};
+			alertMsg.isAlert = true;
+			alertMsg.isFromSharedChat = true;
+			alertMsg.sourceRoomId = sourceBroadcasterId;
+			alertMsg.cardType = ChatCardType::Raid;
+			alertMsg.headerText = "Shared Chat Raid -> " + targetChannel;
+			alertMsg.text = raiderName + " is raiding " + targetChannel +
+				" with a party of " + std::to_string(viewerCount) + "!";
+			alertMsg.segments.push_back(TextSegment{ alertMsg.text });
+
+			std::cout << "[EVENTSUB] " << alertMsg.headerText << " | " << alertMsg.text << '\n';
+			TwitchBot::SendAlert(alertMsg);
 		}
 
-		if (!PopulateMessageFragments(event, msg))
-		{
-			msg.isAlert = true;
-			msg.text = chatterName + " just subscribed with " + tier + "!";
-			msg.segments.push_back(TextSegment{ msg.text });
-		}
+		return;
 	}
-	else if (noticeType == "resub" && event.contains("resub") && event["resub"].is_object())
+	else
 	{
-		msg.cardType = ChatCardType::Sub;
-		const auto& resub = event["resub"];
-		std::string tier = FormatTier(resub);
-		int cumulative = JsonInt(resub, "cumulative_months", 1);
-		int streak = JsonInt(resub, "streak_months", 0);
+		bool isAnon = JsonBool(event, "chatter_is_anonymous");
+		std::string chatterName = isAnon ? "Anonymous" : JsonStr(event, "chatter_user_name", "Someone");
 
-		msg.headerText = "Resub (" + tier + ") • " + std::to_string(cumulative) +
-			(cumulative == 1 ? " Month" : " Months");
-		if (streak > 1)
+		ChatMessage msg{};
+		msg.userId = JsonStr(event, "chatter_user_id");
+		msg.username = JsonStr(event, "chatter_user_login");
+		msg.displayName = chatterName;
+		msg.colorHex = JsonStr(event, "color", "#9146FF");
+
+		if (noticeType == "sub" && event.contains("sub") && event["sub"].is_object())
 		{
-			msg.headerText += " • " + std::to_string(streak) + " Month Streak";
+			msg.cardType = ChatCardType::Sub;
+			const auto& sub = event["sub"];
+			std::string tier = FormatTier(sub);
+			int duration = JsonInt(sub, "duration_months", 1);
+
+			msg.headerText = "New Sub • " + tier;
+			if (duration > 1)
+			{
+				msg.headerText += " (" + std::to_string(duration) + " Months)";
+			}
+
+			if (!PopulateMessageFragments(event, msg))
+			{
+				msg.isAlert = true;
+				msg.text = chatterName + " just subscribed with " + tier + "!";
+				msg.segments.push_back(TextSegment{ msg.text });
+			}
 		}
-
-		if (!PopulateMessageFragments(event, msg))
+		else if (noticeType == "resub" && event.contains("resub") && event["resub"].is_object())
 		{
-			msg.isAlert = true;
-			msg.text = chatterName + " resubscribed for " + std::to_string(cumulative) +
-				(cumulative == 1 ? " month!" : " months!");
-			msg.segments.push_back(TextSegment{ msg.text });
+			msg.cardType = ChatCardType::Sub;
+			const auto& resub = event["resub"];
+			std::string tier = FormatTier(resub);
+			int cumulative = JsonInt(resub, "cumulative_months", 1);
+			int streak = JsonInt(resub, "streak_months", 0);
+
+			msg.headerText = "Resub (" + tier + ") • " + std::to_string(cumulative) +
+				(cumulative == 1 ? " Month" : " Months");
+			if (streak > 1)
+			{
+				msg.headerText += " • " + std::to_string(streak) + " Month Streak";
+			}
+
+			if (!PopulateMessageFragments(event, msg))
+			{
+				msg.isAlert = true;
+				msg.text = chatterName + " resubscribed for " + std::to_string(cumulative) +
+					(cumulative == 1 ? " month!" : " months!");
+				msg.segments.push_back(TextSegment{ msg.text });
+			}
 		}
-	}
-	else if (noticeType == "sub_gift" && event.contains("sub_gift") && event["sub_gift"].is_object())
-	{
-		const auto& gift = event["sub_gift"];
-		std::string tier = FormatTier(gift);
-		std::string recipient = JsonStr(gift, "recipient_user_name", "someone");
-		std::string communityGiftId = JsonStr(gift, "community_gift_id");
-
-		if (communityGiftId.empty())
+		else if (noticeType == "sub_gift" && event.contains("sub_gift") && event["sub_gift"].is_object())
 		{
-			PendingGift single{};
-			single.gifter = chatterName;
-			single.userId = msg.userId;
-			single.username = msg.username;
-			single.colorHex = msg.colorHex;
-			single.tier = tier;
-			single.expectedTotal = 1;
-			single.cumulativeTotal = JsonInt(gift, "cumulative_total", 0);
-			single.recipients.push_back(recipient);
-			SendGiftCard(single);
+			const auto& gift = event["sub_gift"];
+			std::string tier = FormatTier(gift);
+			std::string recipient = JsonStr(gift, "recipient_user_name", "someone");
+			std::string communityGiftId = JsonStr(gift, "community_gift_id");
+
+			if (communityGiftId.empty())
+			{
+				PendingGift single{};
+				single.gifter = chatterName;
+				single.userId = msg.userId;
+				single.username = msg.username;
+				single.colorHex = msg.colorHex;
+				single.tier = tier;
+				single.expectedTotal = 1;
+				single.cumulativeTotal = JsonInt(gift, "cumulative_total", 0);
+				single.recipients.push_back(recipient);
+				SendGiftCard(single);
+				return;
+			}
+
+			bool shouldFlush = false;
+			bool isNewEntry = false;
+			{
+				std::lock_guard<std::mutex> lock(pendingGiftMtx);
+				auto [it, inserted] = pendingGifts.try_emplace(communityGiftId);
+				isNewEntry = inserted;
+
+				PendingGift& pending = it->second;
+				if (pending.gifter.empty())
+				{
+					pending.gifter = chatterName;
+					pending.userId = msg.userId;
+					pending.username = msg.username;
+					pending.colorHex = msg.colorHex;
+					pending.tier = tier;
+				}
+
+				pending.recipients.push_back(recipient);
+
+				if (pending.hasSummary && static_cast<int>(pending.recipients.size()) >= pending.expectedTotal)
+				{
+					shouldFlush = true;
+				}
+			}
+
+			if (shouldFlush)
+			{
+				FlushPendingGift(communityGiftId);
+			}
+			else if (isNewEntry)
+			{
+				ScheduleGiftFallback(communityGiftId);
+			}
 			return;
 		}
-
-		bool shouldFlush = false;
-		bool isNewEntry = false;
+		else if (noticeType == "community_sub_gift" && event.contains("community_sub_gift") && event["community_sub_gift"].is_object())
 		{
-			std::lock_guard<std::mutex> lock(pendingGiftMtx);
-			auto [it, inserted] = pendingGifts.try_emplace(communityGiftId);
-			isNewEntry = inserted;
+			const auto& gift = event["community_sub_gift"];
+			std::string giftId = JsonStr(gift, "id");
+			std::string tier = FormatTier(gift);
+			int total = JsonInt(gift, "total", 1);
+			int cumulative = JsonInt(gift, "cumulative_total", 0);
 
-			PendingGift& pending = it->second;
-			if (pending.gifter.empty())
+			if (giftId.empty())
 			{
+				PendingGift fallback{};
+				fallback.gifter = chatterName;
+				fallback.userId = msg.userId;
+				fallback.username = msg.username;
+				fallback.colorHex = msg.colorHex;
+				fallback.tier = tier;
+				fallback.expectedTotal = total;
+				fallback.cumulativeTotal = cumulative;
+				SendGiftCard(fallback);
+				return;
+			}
+
+			bool shouldFlush = false;
+			bool isNewEntry = false;
+			{
+				std::lock_guard<std::mutex> lock(pendingGiftMtx);
+				auto [it, inserted] = pendingGifts.try_emplace(giftId);
+				isNewEntry = inserted;
+
+				PendingGift& pending = it->second;
 				pending.gifter = chatterName;
 				pending.userId = msg.userId;
 				pending.username = msg.username;
 				pending.colorHex = msg.colorHex;
 				pending.tier = tier;
+				pending.expectedTotal = total;
+				pending.cumulativeTotal = cumulative;
+				pending.hasSummary = true;
+
+				if (static_cast<int>(pending.recipients.size()) >= pending.expectedTotal)
+				{
+					shouldFlush = true;
+				}
 			}
 
-			pending.recipients.push_back(recipient);
-
-			if (pending.hasSummary && static_cast<int>(pending.recipients.size()) >= pending.expectedTotal)
+			if (shouldFlush)
 			{
-				shouldFlush = true;
+				FlushPendingGift(giftId);
+			}
+			else if (isNewEntry)
+			{
+				ScheduleGiftFallback(giftId);
+			}
+			return;
+		}
+		else if (noticeType == "gift_paid_upgrade" || noticeType == "prime_paid_upgrade")
+		{
+			msg.cardType = ChatCardType::Sub;
+			msg.isAlert = true;
+			msg.headerText = (noticeType == "prime_paid_upgrade") ? "Prime Upgrade" : "Gift Sub Upgrade";
+			msg.text = chatterName + " upgraded their subscription!";
+			msg.segments.push_back(TextSegment{ msg.text });
+		}
+		else if (noticeType == "watch_streak" && event.contains("watch_streak") && event["watch_streak"].is_object())
+		{
+			msg.cardType = ChatCardType::Sub;
+			int streak = JsonInt(event["watch_streak"], "streak_count", 1);
+			msg.headerText = "Watch Streak • " + std::to_string(streak) + " Streams";
+
+			if (!PopulateMessageFragments(event, msg))
+			{
+				msg.isAlert = true;
+				msg.text = chatterName + " is on a " + std::to_string(streak) + "-stream watch streak!";
+				msg.segments.push_back(TextSegment{ msg.text });
 			}
 		}
-
-		if (shouldFlush)
+		else
 		{
-			FlushPendingGift(communityGiftId);
-		}
-		else if (isNewEntry)
-		{
-			ScheduleGiftFallback(communityGiftId);
-		}
-		return;
-	}
-	else if (noticeType == "community_sub_gift" && event.contains("community_sub_gift") && event["community_sub_gift"].is_object())
-	{
-		const auto& gift = event["community_sub_gift"];
-		std::string giftId = JsonStr(gift, "id");
-		std::string tier = FormatTier(gift);
-		int total = JsonInt(gift, "total", 1);
-		int cumulative = JsonInt(gift, "cumulative_total", 0);
-
-		if (giftId.empty())
-		{
-			PendingGift fallback{};
-			fallback.gifter = chatterName;
-			fallback.userId = msg.userId;
-			fallback.username = msg.username;
-			fallback.colorHex = msg.colorHex;
-			fallback.tier = tier;
-			fallback.expectedTotal = total;
-			fallback.cumulativeTotal = cumulative;
-			SendGiftCard(fallback);
 			return;
 		}
 
-		bool shouldFlush = false;
-		bool isNewEntry = false;
-		{
-			std::lock_guard<std::mutex> lock(pendingGiftMtx);
-			auto [it, inserted] = pendingGifts.try_emplace(giftId);
-			isNewEntry = inserted;
-
-			PendingGift& pending = it->second;
-			pending.gifter = chatterName;
-			pending.userId = msg.userId;
-			pending.username = msg.username;
-			pending.colorHex = msg.colorHex;
-			pending.tier = tier;
-			pending.expectedTotal = total;
-			pending.cumulativeTotal = cumulative;
-			pending.hasSummary = true;
-
-			if (static_cast<int>(pending.recipients.size()) >= pending.expectedTotal)
-			{
-				shouldFlush = true;
-			}
-		}
-
-		if (shouldFlush)
-		{
-			FlushPendingGift(giftId);
-		}
-		else if (isNewEntry)
-		{
-			ScheduleGiftFallback(giftId);
-		}
-		return;
+		std::cout << "[EVENTSUB] " << msg.headerText << " | " << msg.text << '\n';
+		TwitchBot::SendAlert(msg);
 	}
-	else if (noticeType == "gift_paid_upgrade" || noticeType == "prime_paid_upgrade")
-	{
-		msg.cardType = ChatCardType::Sub;
-		msg.isAlert = true;
-		msg.headerText = (noticeType == "prime_paid_upgrade") ? "Prime Upgrade" : "Gift Sub Upgrade";
-		msg.text = chatterName + " upgraded their subscription!";
-		msg.segments.push_back(TextSegment{ msg.text });
-	}
-	else if (noticeType == "watch_streak" && event.contains("watch_streak") && event["watch_streak"].is_object())
-	{
-		msg.cardType = ChatCardType::Sub;
-		int streak = JsonInt(event["watch_streak"], "streak_count", 1);
-		msg.headerText = "Watch Streak • " + std::to_string(streak) + " Streams";
-
-		if (!PopulateMessageFragments(event, msg))
-		{
-			msg.isAlert = true;
-			msg.text = chatterName + " is on a " + std::to_string(streak) + "-stream watch streak!";
-			msg.segments.push_back(TextSegment{ msg.text });
-		}
-	}
-	else
-	{
-		return;
-	}
-
-	std::cout << "[EVENTSUB] " << msg.headerText << " | " << msg.text << '\n';
-	TwitchBot::SendAlert(msg);
 }
 
 std::string Events::JoinRecipients(const std::vector<std::string>& names)

@@ -54,6 +54,10 @@ std::deque<ChatMessage> TwitchBot::chatHistory;
 RaidTrackerState TwitchBot::activeRaid;
 HypeTrainState TwitchBot::hypeTrain;
 
+std::mutex TwitchBot::sharedChannelMtx;
+std::unordered_map<std::string, SharedChannelInfo> TwitchBot::sharedChannels;
+std::unordered_set<std::string> TwitchBot::sharedChannelPending;
+
 int TwitchBot::earlyBirdCount;
 
 std::string TwitchBot::lastCopiedId;
@@ -1141,11 +1145,52 @@ void TwitchBot::RenderQueueWindow()
 
 void TwitchBot::DrawUsername(const ChatMessage& msg)
 {
+	ImGuiViewport* viewport = ImGui::GetMainViewport();
+	const float dpiScale = viewport->DpiScale;
 	float currentFontHeight = ImGui::GetFontSize();
 
 	ImVec2 badgeSize(currentFontHeight, currentFontHeight);
-
 	float baselineOffset = ImGui::GetCursorPosY() + (currentFontHeight * 0.15f);
+
+	if (msg.isFromSharedChat)
+	{
+		SharedChannelInfo info = GetSharedChannelInfo(msg.sourceRoomId);
+		ImDrawList* dl = ImGui::GetWindowDrawList();
+		const ThemeData& theme = Theme::Current();
+
+		ImGui::SetCursorPosY(baselineOffset);
+		ImVec2 pMin = ImGui::GetCursorScreenPos();
+		ImVec2 pMax(pMin.x + badgeSize.x, pMin.y + badgeSize.y);
+		float radius = badgeSize.x * 0.5f;
+
+		if (ID3D11ShaderResourceView* srv = !info.avatarUrl.empty() ? Emotes::GetEmote(info.avatarUrl) : nullptr)
+		{
+			dl->AddImageRounded((ImTextureID)srv, pMin, pMax, ImVec2(0, 0), ImVec2(1, 1), IM_COL32_WHITE, radius);
+		}
+		else
+		{
+			dl->AddCircleFilled(ImVec2(pMin.x + radius, pMin.y + radius), radius,
+				ImGui::ColorConvertFloat4ToU32(theme.surfaceHovered));
+		}
+
+		dl->AddCircle(ImVec2(pMin.x + radius, pMin.y + radius), radius,
+			ImGui::ColorConvertFloat4ToU32(theme.border), 0, 1.0f * dpiScale);
+
+		ImGui::Dummy(badgeSize);
+		if (ImGui::IsItemHovered())
+		{
+			std::string tip = info.displayName.empty()
+				? "Shared chat message"
+				: ("From " + info.displayName + "'s chat");
+			ImGui::PushFont(headerFont);
+			ImGui::PushStyleColor(ImGuiCol_Text, theme.text);
+			ImGui::SetTooltip("%s", tip.c_str());
+			ImGui::PopStyleColor();
+			ImGui::PopFont();
+		}
+
+		ImGui::SameLine(0.0f, 4.0f * dpiScale);
+	}
 
 	size_t start = 0;
 	std::string badges = msg.rawBadgesTag;
@@ -1744,6 +1789,9 @@ std::optional<ChatMessage> TwitchBot::ParseMsg(std::string_view raw)
 				else if (key == "reply-parent-display-name") { msg.replyParentUser = val; }
 				else if (key == "reply-parent-msg-body") { msg.replyParentMsg = val; }
 
+				else if (key == "room-id") { msg.roomId = val; }
+				else if (key == "source-room-id") { msg.sourceRoomId = val; }
+
 				else if (key == "msg-id")
 				{
 					if (val == "highlighted-message")
@@ -1827,6 +1875,24 @@ std::optional<ChatMessage> TwitchBot::ParseMsg(std::string_view raw)
 	if (msg.colorHex.empty()) { msg.colorHex = "#FFFFFF"; }
 	if (msg.username.empty() || msg.text.empty()) { return std::nullopt; }
 
+	if (IsExactMention(msg.text))
+	{
+		msg.cardType = ChatCardType::Mention;
+	}
+
+	if (!msg.sourceRoomId.empty() && msg.sourceRoomId != msg.roomId)
+	{
+		msg.isFromSharedChat = true;
+		if (msg.cardType != ChatCardType::Mention)
+		{
+			msg.cardType = ChatCardType::None;
+			msg.headerText.clear();
+			msg.messageEffect.clear();
+		} 
+		RequestSharedChannelInfoAsync(msg.sourceRoomId);
+		return msg;
+	}
+
 	bool isRaider = false;
 	std::string raidSource;
 	{
@@ -1891,11 +1957,6 @@ std::optional<ChatMessage> TwitchBot::ParseMsg(std::string_view raw)
 		{
 			msg.cardType = ChatCardType::Mention;
 		}
-	}
-
-	if (IsExactMention(msg.text))
-	{
-		msg.cardType = ChatCardType::Mention;
 	}
 
 	if (!msg.messageEffect.empty())
@@ -2410,6 +2471,57 @@ awaitable<void> TwitchBot::WriteLoop()
 		co_await ws->async_write(asio::buffer(writeQueue.front()), use_awaitable);
 		writeQueue.pop();
 	}
+}
+
+SharedChannelInfo TwitchBot::GetSharedChannelInfo(const std::string& roomId)
+{
+	std::lock_guard<std::mutex> lock(sharedChannelMtx);
+	auto it = sharedChannels.find(roomId);
+	return (it != sharedChannels.end()) ? it->second : SharedChannelInfo{};
+}
+
+void TwitchBot::RequestSharedChannelInfoAsync(const std::string& roomId)
+{
+	if (roomId.empty()) { return; }
+
+	{
+		std::lock_guard<std::mutex> lock(sharedChannelMtx);
+		if (sharedChannels.contains(roomId) || sharedChannelPending.contains(roomId)) { return; }
+		sharedChannelPending.insert(roomId);
+	}
+
+	const std::string token = OAuth::AccessToken();
+	const std::string clientId = OAuth::ClientId();
+	if (token.empty() || clientId.empty()) { return; }
+
+	std::thread([roomId, token, clientId]() {
+		cpr::Response r = cpr::Get(
+			cpr::Url{ "https://api.twitch.tv/helix/users?id=" + roomId },
+			cpr::Header{
+				{ "Authorization", "Bearer " + token },
+				{ "Client-Id", clientId }
+			}
+		);
+
+		SharedChannelInfo info{};
+		if (r.status_code == 200)
+		{
+			auto j = nlohmann::json::parse(r.text, nullptr, false);
+			if (!j.is_discarded() && j.contains("data") && j["data"].is_array() && !j["data"].empty())
+			{
+				const auto& user = j["data"][0];
+				info.displayName = user.value("display_name", user.value("login", ""));
+				info.avatarUrl = user.value("profile_image_url", "");
+			}
+		}
+
+		std::lock_guard<std::mutex> lock(sharedChannelMtx);
+		sharedChannelPending.erase(roomId);
+		if (!info.displayName.empty() || !info.avatarUrl.empty())
+		{
+			sharedChannels[roomId] = std::move(info);
+		}
+	}).detach();
 }
 
 size_t TwitchBot::Utf8CharLen(unsigned char c)

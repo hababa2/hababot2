@@ -7,6 +7,8 @@ A twitch bot, chat viewer, and song queue/request manager
 - [ ] Patch notes display
 - [ ] Shared chat channel labels
 - [ ] Smoother rendering (not sure if this is possible with imgui)
+- [ ] sng support
+- [ ] Stage Tour support*
 - [ ] Support for Youtube/Kick/Tiktok chats*
 - [ ] Linux support*
 - [ ] Mac support*

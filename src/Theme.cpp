@@ -238,36 +238,39 @@ void Theme::RenderEditor()
 	auto cardRow = [&](const char* id, const char* sampleHeader, const char* sampleBody, CardColors& card) {
 		ImGui::PushID(id);
 
+		const float dpiScale = ImGui::GetWindowViewport()->DpiScale;
 		ImDrawList* dl = ImGui::GetWindowDrawList();
 		ImVec2 pMin = ImGui::GetCursorScreenPos();
-		float previewW = 290.0f;
-		float previewH = 44.0f;
+		float previewW = 290.0f * dpiScale;
+		float previewH = 44.0f * dpiScale;
 		ImVec2 pMax(pMin.x + previewW, pMin.y + previewH);
 
 		dl->AddRectFilled(pMin, pMax, ImGui::ColorConvertFloat4ToU32(card.background), 3.0f);
 		if (card.accent.w > 0.0f)
 		{
-			dl->AddRectFilled(pMin, ImVec2(pMin.x + 3.0f, pMax.y), ImGui::ColorConvertFloat4ToU32(card.accent));
+			dl->AddRectFilled(pMin, ImVec2(pMin.x + 3.0f * dpiScale, pMax.y), ImGui::ColorConvertFloat4ToU32(card.accent));
 		}
-		dl->AddText(ImVec2(pMin.x + 10.0f, pMin.y + 4.0f),
+		dl->AddText(ImVec2(pMin.x + 10.0f * dpiScale, pMin.y + 4.0f * dpiScale),
 			ImGui::ColorConvertFloat4ToU32(card.header), sampleHeader);
-		dl->AddText(ImVec2(pMin.x + 10.0f, pMin.y + 22.0f),
+		dl->AddText(ImVec2(pMin.x + 10.0f * dpiScale, pMin.y + 22.0f * dpiScale),
 			ImGui::ColorConvertFloat4ToU32(draftTheme.text), sampleBody);
 
 		ImGui::Dummy(ImVec2(previewW, previewH));
 
-		ImGui::SameLine(0.0f, 12.0f);
-		ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 10.0f);
+		ImGui::SameLine(0.0f, 12.0f * dpiScale);
+		ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 10.0f * dpiScale);
 		if (ImGui::ColorEdit4("Header", &card.header.x, pickerFlags)) { changed = true; }
-		ImGui::SameLine(0.0f, 10.0f);
+		ImGui::SameLine(0.0f, 10.0f * dpiScale);
+		ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 10.0f * dpiScale);
 		if (ImGui::ColorEdit4("Bg", &card.background.x, pickerFlags)) { changed = true; }
-		ImGui::SameLine(0.0f, 10.0f);
+		ImGui::SameLine(0.0f, 10.0f * dpiScale);
+		ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 10.0f * dpiScale);
 		if (ImGui::ColorEdit4("Bar", &card.accent.x, pickerFlags)) { changed = true; }
 
 		ImGui::PopID();
 	};
 
-	ImGui::BeginChild("ThemeEditorScroll", ImVec2(610.0f, 360.0f), false);
+	ImGui::BeginChild("ThemeEditorScroll", ImVec2(-1, -1), false);
 
 	if (ImGui::CollapsingHeader("Window & Chrome", ImGuiTreeNodeFlags_DefaultOpen))
 	{
@@ -279,7 +282,8 @@ void Theme::RenderEditor()
 			colorRow("Popup Background", draftTheme.popupBg);
 			colorRow("Title Bar", draftTheme.titleBar);
 			colorRow("Title Bar Text", draftTheme.titleBarText);
-			colorRow("Primary Text", draftTheme.text);
+
+						colorRow("Primary Text", draftTheme.text);
 			colorRow("Muted Text", draftTheme.textMuted);
 			colorRow("Deleted Text", draftTheme.textDeleted);
 			colorRow("Border", draftTheme.border);

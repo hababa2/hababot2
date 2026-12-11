@@ -223,7 +223,7 @@ private:
 	static bool IsEmojiCodepoint(uint32_t cp);
 	static std::optional<CheerSegment> TryParseCheermote(std::string_view word);
 	static void AppendTextWithEmojis(std::vector<ChatSegment>& segments, const std::string& text, bool hasBits = false);
-	static bool IsExactMention(const std::string& message);
+	static bool IsExactMention(const std::vector<ChatSegment>& segments);
 	static std::vector<EmotePlacement> ParseEmotes(const std::string& rawEmotes);
 	static void ParseState(std::string_view raw, TwitchUser& user);
 	static std::optional<ParsedLink> TryParseLink(std::string_view word);

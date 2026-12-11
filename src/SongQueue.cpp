@@ -91,6 +91,8 @@ std::string SongQueue::FormatDuration(int64_t ms)
 void SongQueue::RenderSongQueue()
 {
 	const ThemeData& t = Theme::Current();
+	ImGuiViewport* viewport = ImGui::GetMainViewport();
+	const float dpiScale = viewport->DpiScale;
 
 	ImGui::BeginChild("SongQueue", ImVec2(0, 0), ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar);
 
@@ -159,7 +161,7 @@ void SongQueue::RenderSongQueue()
 
 	ImGui::Spacing();
 
-	float footerHeight = 36.0f;
+	float footerHeight = 36.0f * dpiScale;
 	ImGui::BeginChild("QueueListScroll", ImVec2(0, -footerHeight), false);
 	if (Config::data.queue.queueVisible)
 	{
@@ -192,7 +194,7 @@ void SongQueue::RenderSongQueue()
 
 		if (rightOffset > 0.0f)
 		{
-			ImGui::SameLine(ImGui::GetContentRegionAvail().x + ImGui::GetCursorPosX() - rightOffset);
+			ImGui::SameLine(ImGui::GetContentRegionAvail().x + ImGui::GetCursorPosX() - rightOffset * dpiScale);
 
 			if (!totalText.empty())
 			{
@@ -210,7 +212,7 @@ void SongQueue::RenderSongQueue()
 				ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(1.0f, 1.0f, 1.0f, 0.22f));
 				ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0.0f, 0.0f));
 
-				if (ImGui::Button("\xE2\x86\x97##PopOutQueue", ImVec2(popBtnSize, popBtnSize)))
+				if (ImGui::Button("\xE2\x86\x97##PopOutQueue", ImVec2(popBtnSize * dpiScale, popBtnSize * dpiScale)))
 				{
 					Config::data.window.detachQueueWindow = true;
 					Config::Save();
@@ -284,7 +286,7 @@ void SongQueue::RenderSongQueue()
 	ImGui::PushStyleColor(ImGuiCol_Button, t.closeActive);
 	ImGui::PushStyleColor(ImGuiCol_ButtonHovered, t.closeHovered);
 	ImGui::PushStyleColor(ImGuiCol_ButtonActive, t.closeActive);
-	if (ImGui::Button("Clear Queue", ImVec2(-1, 30)))
+	if (ImGui::Button("Clear Queue", ImVec2(-1, 30 * dpiScale)))
 	{
 		songQueue.clear();
 

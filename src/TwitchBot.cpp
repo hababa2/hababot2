@@ -594,10 +594,10 @@ void TwitchBot::Render()
 
 	if (!needsOnboarding)
 	{
-		const float iconButtonsWidth = btnWidth * 4.0f * dpiScale;
+		const float iconButtonsWidth = btnWidth * 4.0f;
 		const float pillHeight = 22.0f * dpiScale;
-		const float pillGap = 8.0f * dpiScale;
-		const float padX = 10.0f * dpiScale;
+		const float pillGap = 8.0f;
+		const float padX = 10.0f;
 		const float pillY = (titleBarHeight - pillHeight) * 0.5f;
 		float rightX = iconButtonsWidth;
 		const UpdateState updateState = Updater::State();
@@ -611,10 +611,10 @@ void TwitchBot::Render()
 				? ("Updating " + std::to_string(Updater::DownloadProgress()) + "%")
 				: "Update in Settings";
 
-			const float pillWidth = (ImGui::CalcTextSize(pillLabel.c_str()).x + padX * 2.0f) * dpiScale;
+			const float pillWidth = (ImGui::CalcTextSize(pillLabel.c_str()).x + padX * 2.0f);
 
 			rightX += pillGap + pillWidth;
-			const float titleRightEdge = 12.0f * dpiScale + ImGui::CalcTextSize("Hababot2").x + 12.0f * dpiScale;
+			const float titleRightEdge = 12.0f + ImGui::CalcTextSize("Hababot2").x + 12.0f;
 
 			if ((winWidth - (rightX + pillGap)) > titleRightEdge)
 			{
@@ -672,10 +672,10 @@ void TwitchBot::Render()
 		if (OAuth::authState.load() == AuthState::Connected && OAuth::needsReauth.load())
 		{
 			const char* label = "Reconnect Twitch";
-			const float padX = 10.0f * dpiScale;
+			const float padX = 10.0f;
 
-			ImGui::PushFont(font);
-			const float pillWidth = (ImGui::CalcTextSize(label).x + padX * 2.0f) * dpiScale;
+			ImGui::PushFont(headerFont);
+			const float pillWidth = (ImGui::CalcTextSize(label).x + padX * 2.0f);
 
 			rightX += pillWidth + pillGap;
 
@@ -1547,9 +1547,10 @@ void TwitchBot::SendMessage(const std::string& text)
 	localEcho.vip = bot.vip;
 	localEcho.subscriber = bot.subscriber;
 	localEcho.rawBadgesTag = bot.rawBadges;
-	localEcho.segments.push_back(TextSegment{ localEcho.text });
 
-	if (IsExactMention(localEcho.text))
+	AppendTextWithEmojis(localEcho.segments, localEcho.text);
+
+	if (IsExactMention(localEcho.segments))
 	{
 		localEcho.cardType = ChatCardType::Mention;
 	}
@@ -1875,7 +1876,7 @@ std::optional<ChatMessage> TwitchBot::ParseMsg(std::string_view raw)
 	if (msg.colorHex.empty()) { msg.colorHex = "#FFFFFF"; }
 	if (msg.username.empty() || msg.text.empty()) { return std::nullopt; }
 
-	if (IsExactMention(msg.text))
+	if (IsExactMention(msg.segments))
 	{
 		msg.cardType = ChatCardType::Mention;
 	}
@@ -2160,30 +2161,41 @@ void TwitchBot::AppendTextWithEmojis(std::vector<ChatSegment>& segments, const s
 	}
 }
 
-bool TwitchBot::IsExactMention(const std::string& message)
+bool TwitchBot::IsExactMention(const std::vector<ChatSegment>& segments)
 {
-	std::string lowerMsg = message;
-	std::transform(lowerMsg.begin(), lowerMsg.end(), lowerMsg.begin(),
-		[](unsigned char c) { return std::tolower(c); });
+	bool isMention = false;
 
-	std::string lowerTarget = OAuth::ChannelName();
-	std::transform(lowerTarget.begin(), lowerTarget.end(), lowerTarget.begin(),
-		[](unsigned char c) { return std::tolower(c); });
-
-	size_t pos = 0;
-	while ((pos = lowerMsg.find(lowerTarget, pos)) != std::string::npos)
+	for (const auto& seg : segments)
 	{
-		bool leftOk = (pos == 0) || !std::isalnum(static_cast<unsigned char>(lowerMsg[pos - 1]));
+		std::visit([&](auto&& arg) {
+			using T = std::decay_t<decltype(arg)>;
+			if constexpr (std::is_same_v<T, TextSegment>)
+			{
+				std::string lowerMsg = arg.text;
+				std::transform(lowerMsg.begin(), lowerMsg.end(), lowerMsg.begin(),
+					[](unsigned char c) { return std::tolower(c); });
 
-		size_t endPos = pos + lowerTarget.length();
-		bool rightOk = (endPos == lowerMsg.length()) || !std::isalnum(static_cast<unsigned char>(lowerMsg[endPos]));
+				std::string lowerTarget = OAuth::ChannelName();
+				std::transform(lowerTarget.begin(), lowerTarget.end(), lowerTarget.begin(),
+					[](unsigned char c) { return std::tolower(c); });
 
-		if (leftOk && rightOk) { return true; }
+				size_t pos = 0;
+				while ((pos = lowerMsg.find(lowerTarget, pos)) != std::string::npos)
+				{
+					bool leftOk = (pos == 0) || !std::isalnum(static_cast<unsigned char>(lowerMsg[pos - 1]));
 
-		pos = endPos;
+					size_t endPos = pos + lowerTarget.length();
+					bool rightOk = (endPos == lowerMsg.length()) || !std::isalnum(static_cast<unsigned char>(lowerMsg[endPos]));
+
+					if (leftOk && rightOk) { isMention = true; break; }
+
+					pos = endPos;
+				}
+			}
+		}, seg);
 	}
 
-	return false;
+	return isMention;
 }
 
 std::vector<EmotePlacement> TwitchBot::ParseEmotes(const std::string& rawEmotes)

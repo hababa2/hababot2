@@ -285,17 +285,19 @@ void Config::SetDefaults()
 
 void Config::RenderPathEditor()
 {
+	const float dpiScale = ImGui::GetWindowViewport()->DpiScale;
+
 	char songPathBuf[512];
 	strncpy_s(songPathBuf, data.currentSongPath.c_str(), sizeof(songPathBuf) - 1);
 
 	ImGui::TextUnformatted("Current Song File (currentsong.txt)");
-	ImGui::SetNextItemWidth(-95.0f);
+	ImGui::SetNextItemWidth(-95.0f * dpiScale);
 	if (ImGui::InputText("##currentSongPath", songPathBuf, sizeof(songPathBuf)))
 	{
 		data.currentSongPath = songPathBuf;
 	}
 	ImGui::SameLine();
-	if (ImGui::Button("Browse...##songfile", ImVec2(85.0f, 0)))
+	if (ImGui::Button("Browse...##songfile", ImVec2(85.0f * dpiScale, 0)))
 	{
 		std::string picked = Window::OpenFileBrowser();
 		if (!picked.empty()) { data.currentSongPath = picked; }
@@ -311,19 +313,19 @@ void Config::RenderPathEditor()
 		char folderBuf[512];
 		strncpy_s(folderBuf, data.songFolders[i].c_str(), sizeof(folderBuf) - 1);
 
-		ImGui::SetNextItemWidth(-175.0f);
+		ImGui::SetNextItemWidth(-175.0f * dpiScale);
 		if (ImGui::InputText("##folder", folderBuf, sizeof(folderBuf)))
 		{
 			data.songFolders[i] = folderBuf;
 		}
 		ImGui::SameLine();
-		if (ImGui::Button("Browse...", ImVec2(85.0f, 0)))
+		if (ImGui::Button("Browse...", ImVec2(85.0f * dpiScale, 0)))
 		{
 			std::string picked = Window::OpenFolderBrowser();
 			if (!picked.empty()) { data.songFolders[i] = picked; }
 		}
 		ImGui::SameLine();
-		if (ImGui::Button("Remove", ImVec2(75.0f, 0)))
+		if (ImGui::Button("Remove", ImVec2(75.0f * dpiScale, 0)))
 		{
 			removeIndex = i;
 		}
@@ -749,7 +751,7 @@ void Config::RenderSettingsWindow()
 				const RewardCreateState createState = OAuth::earlyBirdCreateState.load();
 				const bool isCreating = (createState == RewardCreateState::Creating);
 
-				ImGui::SetNextItemWidth(100.0f);
+				ImGui::SetNextItemWidth(100.0f * dpiScale);
 				if (ImGui::InputInt("Point Cost##EarlyBirdCost", &earlyBirdCost, 10, 100))
 				{
 					earlyBirdCost = std::clamp(earlyBirdCost, 1, 1000000);
@@ -805,7 +807,7 @@ void Config::RenderSettingsWindow()
 				const auto& allThemes = Theme::GetAll();
 				const std::string& currentName = Theme::Current().name;
 
-				ImGui::SetNextItemWidth(220.0f);
+				ImGui::SetNextItemWidth(220.0f * dpiScale);
 				if (ImGui::BeginCombo("Theme", currentName.c_str()))
 				{
 					for (const ThemeData& t : allThemes)
@@ -883,7 +885,7 @@ void Config::RenderSettingsWindow()
 				ImGui::Separator();
 				ImGui::Spacing();
 
-				if (ImGui::Button("Save & Rescan Songs", ImVec2(180.0f, 32.0f)))
+				if (ImGui::Button("Save & Rescan Songs", ImVec2(180.0f * dpiScale, 32.0f * dpiScale)))
 				{
 					auto& folders = data.songFolders;
 					folders.erase(std::remove_if(folders.begin(), folders.end(),
@@ -895,7 +897,7 @@ void Config::RenderSettingsWindow()
 
 				ImGui::SameLine();
 
-				if (ImGui::Button("Revert Changes", ImVec2(130.0f, 32.0f)))
+				if (ImGui::Button("Revert Changes", ImVec2(130.0f * dpiScale, 32.0f * dpiScale)))
 				{
 					Load();
 				}

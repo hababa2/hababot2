@@ -15,6 +15,9 @@ void Debug::RenderDebugTools()
 	static constexpr const char* PartnerChannelId = "72326850";
 	static bool sharedChatToggle = false;
 
+	ImGuiViewport* viewport = ImGui::GetMainViewport();
+	const float dpiScale = viewport->DpiScale;
+
 	if (ImGui::IsKeyPressed(ImGuiKey_S, false) && ImGui::GetIO().KeyAlt)
 	{
 		sharedChatToggle = !sharedChatToggle;
@@ -22,7 +25,7 @@ void Debug::RenderDebugTools()
 
 	const bool sendAsShared = sharedChatToggle || ImGui::GetIO().KeyShift;
 
-	ImGui::BeginChild("DebugRegion", ImVec2(0, 135), false);
+	ImGui::BeginChild("DebugRegion", ImVec2(0, 135 * dpiScale), false);
 
 	ImGui::Checkbox("Send as Shared Chat (Hold Shift or Alt+S)", &sharedChatToggle);
 	if (sendAsShared)

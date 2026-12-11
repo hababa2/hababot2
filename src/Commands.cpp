@@ -110,6 +110,8 @@ void Commands::HandleSongRequest(const ChatMessage& msg, const std::vector<std::
 		}, seg);
 	}
 
+	std::transform(cleanQuery.begin(), cleanQuery.end(), cleanQuery.begin(), ::tolower);
+
 	size_t cmdPos = cleanQuery.find("!sr");
 	if (cmdPos != std::string::npos) { cleanQuery = cleanQuery.substr(cmdPos + 3); }
 	cmdPos = cleanQuery.find("!request");
@@ -427,13 +429,15 @@ void Commands::RenderCommandManager()
 	};
 	static int selectedPerm = 0;
 
+	const float dpiScale = ImGui::GetWindowViewport()->DpiScale;
+
 	ImGui::Text(editingKey.empty() ? "Add New Command" : "Editing: %s", editingKey.c_str());
 
-	ImGui::SetNextItemWidth(160.0f);
+	ImGui::SetNextItemWidth(160.0f * dpiScale);
 	ImGui::InputTextWithHint("##cmdName", "!command", cmdBuf, sizeof(cmdBuf));
 	ImGui::SameLine();
 
-	ImGui::SetNextItemWidth(120.0f);
+	ImGui::SetNextItemWidth(120.0f * dpiScale);
 	ImGui::Combo("##cmdPerm", &selectedPerm, permLabels, IM_ARRAYSIZE(permLabels));
 	ImGui::SameLine();
 
@@ -481,7 +485,7 @@ void Commands::RenderCommandManager()
 		}
 	}
 
-	ImGui::InputTextMultiline("##cmdResp", respBuf, sizeof(respBuf), ImVec2(-1.0f, 70.0f));
+	ImGui::InputTextMultiline("##cmdResp", respBuf, sizeof(respBuf), ImVec2(-1.0f, 70.0f * dpiScale));
 
 	if (!errorMsg.empty())
 	{
@@ -506,10 +510,10 @@ void Commands::RenderCommandManager()
 	if (ImGui::BeginTable("CommandsTable", 4,
 		ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_Resizable | ImGuiTableFlags_ScrollY))
 	{
-		ImGui::TableSetupColumn("Command", ImGuiTableColumnFlags_WidthFixed, 120.0f);
-		ImGui::TableSetupColumn("Permission", ImGuiTableColumnFlags_WidthFixed, 95.0f);
+		ImGui::TableSetupColumn("Command", ImGuiTableColumnFlags_WidthFixed, 120.0f * dpiScale);
+		ImGui::TableSetupColumn("Permission", ImGuiTableColumnFlags_WidthFixed, 95.0f * dpiScale);
 		ImGui::TableSetupColumn("Response", ImGuiTableColumnFlags_WidthStretch);
-		ImGui::TableSetupColumn("Actions", ImGuiTableColumnFlags_WidthFixed, 115.0f);
+		ImGui::TableSetupColumn("Actions", ImGuiTableColumnFlags_WidthFixed, 115.0f * dpiScale);
 		ImGui::TableHeadersRow();
 
 		for (const auto& [cmd, customCmd] : Config::data.customCommands)

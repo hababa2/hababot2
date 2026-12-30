@@ -506,7 +506,7 @@ void TwitchBot::RenderChat()
 			{
 				std::visit([&](auto&& arg) {
 					using T = std::decay_t<decltype(arg)>;
-					if constexpr (std::is_same_v<T, EmoteSegment> || std::is_same_v<T, CheerSegment> || std::is_same_v<T, LinkSegment>) { ++contentCount; }
+					if constexpr (std::is_same_v<T, EmoteSegment> || std::is_same_v<T, CheerSegment> || std::is_same_v<T, LinkSegment> || std::is_same_v<T, GifSegment>) { ++contentCount; }
 					else if constexpr (std::is_same_v<T, TextSegment>)
 					{
 						if (arg.text.find_first_not_of(" \t\r\n") != std::string::npos) { ++contentCount; }
@@ -851,7 +851,7 @@ void TwitchBot::DrawMessage(const ChatMessage& msg)
 					lastEmoteIdx = static_cast<int>(i);
 					++contentCount;
 				}
-				else if constexpr (std::is_same_v<T, CheerSegment> || std::is_same_v<T, LinkSegment>) { ++contentCount; }
+				else if constexpr (std::is_same_v<T, CheerSegment> || std::is_same_v<T, LinkSegment> || std::is_same_v<T, GifSegment>) { ++contentCount; }
 				else if constexpr (std::is_same_v<T, TextSegment>)
 				{
 					if (arg.text.find_first_not_of(" \t\r\n") != std::string::npos) { ++contentCount; }
@@ -1085,6 +1085,95 @@ void TwitchBot::DrawMessage(const ChatMessage& msg)
 						{
 							ImGui::SameLine();
 						}
+					}
+				}
+				else if constexpr (std::is_same_v<T, GifSegment>)
+				{
+					const float dpiScale = ImGui::GetWindowViewport()->DpiScale;
+					const ThemeData& theme = Theme::Current();
+
+					if (!Config::data.showChatGifs)
+					{
+						const std::string& label = arg.altText.empty() ? "[GIF]" : arg.altText;
+						ImGui::SetCursorPosY(originalY);
+						ImGui::PushStyleColor(ImGuiCol_Text, theme.textMuted);
+						ImGui::TextUnformatted(label.c_str());
+						ImGui::PopStyleColor();
+						ImGui::SameLine();
+					}
+					else
+					{
+						if (ImGui::GetCursorPosX() > padX)
+						{
+							ImGui::NewLine();
+						}
+
+						GifFrame gif = Emotes::GetGif(arg.url);
+						const float maxW = std::min(240.0f * dpiScale, fullLineWidth);
+						const float maxH = 140.0f * dpiScale;
+						const float rounding = 6.0f * dpiScale;
+
+						if (gif.srv && gif.width > 0.0f && gif.height > 0.0f)
+						{
+							float scale = std::min(maxW / gif.width, maxH / gif.height);
+							scale = std::min(scale, 1.5f * dpiScale);
+							float drawW = std::max(24.0f * dpiScale, gif.width * scale);
+							float drawH = std::max(24.0f * dpiScale, gif.height * scale);
+
+							ImVec2 pMin = ImGui::GetCursorScreenPos();
+							ImVec2 pMax(pMin.x + drawW, pMin.y + drawH);
+							ImGui::GetWindowDrawList()->AddImageRounded(
+								reinterpret_cast<ImTextureID>(gif.srv),
+								pMin, pMax,
+								ImVec2(0.0f, 0.0f), ImVec2(1.0f, 1.0f),
+								IM_COL32_WHITE,
+								rounding
+							);
+							ImGui::Dummy(ImVec2(drawW, drawH));
+
+							if (ImGui::IsItemHovered())
+							{
+								ImGui::PushFont(headerFont);
+								ImGui::PushStyleColor(ImGuiCol_Text, theme.text);
+								if (!arg.altText.empty())
+								{
+									ImGui::SetTooltip("%s\nPowered by GIPHY", arg.altText.c_str());
+								}
+								else
+								{
+									ImGui::SetTooltip("GIF · Powered by GIPHY");
+								}
+								ImGui::PopStyleColor();
+								ImGui::PopFont();
+							}
+						}
+						else if (gif.loading)
+						{
+							ImVec2 phSize(std::min(160.0f * dpiScale, fullLineWidth), 90.0f * dpiScale);
+							ImVec2 pMin = ImGui::GetCursorScreenPos();
+							ImVec2 pMax(pMin.x + phSize.x, pMin.y + phSize.y);
+							ImDrawList* dl = ImGui::GetWindowDrawList();
+							dl->AddRectFilled(pMin, pMax, ImGui::ColorConvertFloat4ToU32(theme.surface), rounding);
+							dl->AddRect(pMin, pMax, ImGui::ColorConvertFloat4ToU32(theme.border), rounding);
+
+							const char* loadingLabel = "Loading GIF...";
+							ImVec2 textSz = ImGui::CalcTextSize(loadingLabel);
+							dl->AddText(
+								ImVec2(pMin.x + (phSize.x - textSz.x) * 0.5f, pMin.y + (phSize.y - textSz.y) * 0.5f),
+								ImGui::ColorConvertFloat4ToU32(theme.textMuted),
+								loadingLabel
+							);
+							ImGui::Dummy(phSize);
+						}
+						else
+						{
+							const std::string& fallback = arg.altText.empty() ? "[GIF failed to load]" : arg.altText;
+							ImGui::PushStyleColor(ImGuiCol_Text, theme.textMuted);
+							ImGui::TextUnformatted(fallback.c_str());
+							ImGui::PopStyleColor();
+						}
+
+						originalY = ImGui::GetCursorPosY();
 					}
 				}
 			}, segment);

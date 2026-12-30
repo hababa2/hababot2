@@ -236,6 +236,7 @@ bool Config::Load()
 				}
 
 				data.themeName = SafeStr(j, "theme", "Wisteria");
+				data.showChatGifs = SafeBool(j, "showChatGifs", true);
 			}
 			catch (const std::exception& e)
 			{
@@ -328,6 +329,7 @@ void Config::Save()
 	};
 
 	j["theme"] = data.themeName;
+	j["showChatGifs"] = data.showChatGifs;
 
 	std::filesystem::path targetPath(filepath);
 	std::filesystem::path tmpPath = targetPath;

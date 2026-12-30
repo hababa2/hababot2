@@ -489,6 +489,18 @@ void Debug::RenderDebugTools()
 
 		ImGui::SameLine();
 
+		if (ImGui::Button("Test GIF"))
+		{
+			DispatchIrc(
+				"@badge-info=subscriber/12;badges=subscriber/12;color=#FF69B4;display-name=GifChatter;emotes=;"
+				"gifs=5-19|joSNxeswxuc74Juo8X|https://media4.giphy.com/media/joSNxeswxuc74Juo8X/giphy.gif;"
+				"id=test-gif-1;user-id=77777 "
+				":gifchatter!gifchatter@gifchatter.tmi.twitch.tv PRIVMSG #channel :Hype [Y A Y Yes GIF] let's go!\r\n"
+			);
+		}
+
+		ImGui::SameLine();
+
 		if (ImGui::Button("Test Shoutout"))
 		{
 			std::string shoutoutJson = R"({

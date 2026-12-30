@@ -418,6 +418,11 @@ void Config::RenderSettingsWindow()
 					Save();
 				}
 
+				if (ImGui::Checkbox("Show Chat GIFs", &data.showChatGifs))
+				{
+					Save();
+				}
+
 				float opacityPct = data.window.backgroundOpacity * 100.0f;
 				ImGui::SetNextItemWidth(220.0f);
 				if (ImGui::SliderFloat("Background Opacity", &opacityPct, 0.0f, 100.0f, "%.0f%%"))

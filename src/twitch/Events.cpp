@@ -848,6 +848,16 @@ bool Events::PopulateMessageFragments(const nlohmann::json& event, ChatMessage& 
 					continue;
 				}
 			}
+			else if (type == "gif" && frag.contains("gif") && frag["gif"].is_object())
+			{
+				std::string gifId = JsonStr(frag["gif"], "gif_id");
+				std::string gifUrl = JsonStr(frag["gif"], "url");
+				if (!gifUrl.empty() && (gifUrl.starts_with("https://") || gifUrl.starts_with("http://")))
+				{
+					msg.segments.push_back(GifSegment{ std::move(gifId), std::move(gifUrl), JsonStr(frag, "text") });
+					continue;
+				}
+			}
 
 			std::string fragText = JsonStr(frag, "text");
 			if (!fragText.empty())

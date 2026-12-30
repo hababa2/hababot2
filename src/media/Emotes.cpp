@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <climits>
+#include <cmath>
 #include <cstdint>
 #include <iostream>
 
@@ -24,7 +25,12 @@ using Microsoft::WRL::ComPtr;
 namespace
 {
 	constexpr int EmoteHttpTimeoutMs = 10000;
+	constexpr int GifHttpTimeoutMs = 15000;
+	constexpr size_t MaxGifDownloadBytes = 16 * 1024 * 1024;
 	constexpr UINT MaxEmoteDimension = 2048;
+	constexpr UINT MaxGifTargetDimension = 320;
+	constexpr UINT MaxGifUploadedFrames = 120;
+	constexpr size_t MaxCachedGifs = 24;
 
 	bool SafeBool(const nlohmann::json& obj, const char* key, bool fallback = false)
 	{
@@ -32,6 +38,44 @@ namespace
 		auto it = obj.find(key);
 		if (it != obj.end() && it->is_boolean()) { return it->get<bool>(); }
 		return fallback;
+	}
+
+	// Bilinear downsample of an RGBA8 buffer when a GIF exceeds MaxGifTargetDimension.
+	void DownsampleRgba(
+		const BYTE* src, UINT srcW, UINT srcH,
+		BYTE* dst, UINT dstW, UINT dstH)
+	{
+		const float scaleX = static_cast<float>(srcW) / static_cast<float>(dstW);
+		const float scaleY = static_cast<float>(srcH) / static_cast<float>(dstH);
+
+		for (UINT y = 0; y < dstH; ++y)
+		{
+			float fy = (static_cast<float>(y) + 0.5f) * scaleY - 0.5f;
+			UINT y0 = static_cast<UINT>(std::clamp(std::floor(fy), 0.0f, static_cast<float>(srcH - 1)));
+			UINT y1 = std::min(y0 + 1, srcH - 1);
+			float wy = std::clamp(fy - static_cast<float>(y0), 0.0f, 1.0f);
+
+			for (UINT x = 0; x < dstW; ++x)
+			{
+				float fx = (static_cast<float>(x) + 0.5f) * scaleX - 0.5f;
+				UINT x0 = static_cast<UINT>(std::clamp(std::floor(fx), 0.0f, static_cast<float>(srcW - 1)));
+				UINT x1 = std::min(x0 + 1, srcW - 1);
+				float wx = std::clamp(fx - static_cast<float>(x0), 0.0f, 1.0f);
+
+				const BYTE* p00 = src + (static_cast<size_t>(y0) * srcW + x0) * 4;
+				const BYTE* p10 = src + (static_cast<size_t>(y0) * srcW + x1) * 4;
+				const BYTE* p01 = src + (static_cast<size_t>(y1) * srcW + x0) * 4;
+				const BYTE* p11 = src + (static_cast<size_t>(y1) * srcW + x1) * 4;
+				BYTE* out = dst + (static_cast<size_t>(y) * dstW + x) * 4;
+
+				for (int c = 0; c < 4; ++c)
+				{
+					float top = p00[c] * (1.0f - wx) + p10[c] * wx;
+					float bot = p01[c] * (1.0f - wx) + p11[c] * wx;
+					out[c] = static_cast<BYTE>(std::clamp(top * (1.0f - wy) + bot * wy + 0.5f, 0.0f, 255.0f));
+				}
+			}
+		}
 	}
 }
 
@@ -44,10 +88,13 @@ void EmoteTexture::ReleaseFrames()
 	frames.clear();
 	delays.clear();
 	totalDurationMs = 0;
+	width = 0;
+	height = 0;
 	isAnimated = false;
 }
 
 std::unordered_map<std::string, EmoteTexture> Emotes::cache;
+std::unordered_map<std::string, EmoteTexture> Emotes::gifCache;
 std::mutex Emotes::mutex;
 ID3D11Device* Emotes::device = nullptr;
 
@@ -69,12 +116,428 @@ void Emotes::Shutdown()
 			tex.ReleaseFrames();
 		}
 		cache.clear();
+		for (auto& [_, tex] : gifCache)
+		{
+			tex.ReleaseFrames();
+		}
+		gifCache.clear();
 		device = nullptr;
 	}
 	{
 		std::lock_guard<std::mutex> lock(thirdPartyMutex);
 		thirdPartyEmotes.clear();
 	}
+}
+
+ID3D11ShaderResourceView* Emotes::SelectCurrentFrame(const EmoteTexture& emote)
+{
+	if (emote.frames.empty()) { return nullptr; }
+	if (!emote.isAnimated || emote.totalDurationMs <= 0 || emote.frames.size() != emote.delays.size())
+	{
+		return emote.frames[0];
+	}
+
+	int64_t currentTimeMs = static_cast<int64_t>(ImGui::GetTime() * 1000.0) % emote.totalDurationMs;
+	if (currentTimeMs < 0) { currentTimeMs += emote.totalDurationMs; }
+
+	int64_t accumulatedTime = 0;
+	for (size_t i = 0; i < emote.frames.size(); ++i)
+	{
+		accumulatedTime += emote.delays[i];
+		if (currentTimeMs < accumulatedTime)
+		{
+			return emote.frames[i];
+		}
+	}
+	return emote.frames.back();
+}
+
+void Emotes::EvictOldestGifsLocked()
+{
+	while (gifCache.size() > MaxCachedGifs)
+	{
+		auto oldestIt = gifCache.end();
+		for (auto it = gifCache.begin(); it != gifCache.end(); ++it)
+		{
+			if (it->second.inFlight) { continue; }
+			if (oldestIt == gifCache.end() || it->second.lastUsed < oldestIt->second.lastUsed)
+			{
+				oldestIt = it;
+			}
+		}
+		if (oldestIt == gifCache.end()) { break; }
+		oldestIt->second.ReleaseFrames();
+		gifCache.erase(oldestIt);
+	}
+}
+
+GifFrame Emotes::GetGif(const std::string& url)
+{
+	if (url.empty() || (!url.starts_with("https://") && !url.starts_with("http://")))
+	{
+		return {};
+	}
+
+	const auto now = std::chrono::steady_clock::now();
+	std::lock_guard<std::mutex> lock(mutex);
+
+	auto it = gifCache.find(url);
+	if (it != gifCache.end())
+	{
+		EmoteTexture& gif = it->second;
+		gif.lastUsed = now;
+
+		if (!gif.frames.empty())
+		{
+			return GifFrame{
+				SelectCurrentFrame(gif),
+				static_cast<float>(gif.width),
+				static_cast<float>(gif.height),
+				false
+			};
+		}
+
+		if (gif.inFlight)
+		{
+			return GifFrame{ nullptr, 0.0f, 0.0f, true };
+		}
+
+		if (now < gif.retryAfter)
+		{
+			return {};
+		}
+	}
+
+	if (!device) { return {}; }
+
+	EmoteTexture& slot = gifCache[url];
+	slot.inFlight = true;
+	slot.lastUsed = now;
+	EvictOldestGifsLocked();
+
+	TaskPool::Post([url]() {
+		if (TaskPool::IsShuttingDown()) { return; }
+
+		HRESULT hrInit = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+		const bool shouldUninit = SUCCEEDED(hrInit);
+
+		EmoteTexture newGif;
+		bool loaded = false;
+
+		if (SUCCEEDED(hrInit) || hrInit == RPC_E_CHANGED_MODE)
+		{
+			cpr::Response r = cpr::Get(
+				cpr::Url{ url },
+				cpr::Timeout{ GifHttpTimeoutMs },
+				cpr::ProgressCallback([](cpr::cpr_off_t total, cpr::cpr_off_t nowBytes, cpr::cpr_off_t, cpr::cpr_off_t, intptr_t) {
+					if (TaskPool::IsShuttingDown()) { return false; }
+					if (total > static_cast<cpr::cpr_off_t>(MaxGifDownloadBytes) ||
+						nowBytes > static_cast<cpr::cpr_off_t>(MaxGifDownloadBytes))
+					{
+						return false;
+					}
+					return true;
+				})
+			);
+
+			if (!TaskPool::IsShuttingDown() && r.status_code == 200 &&
+				!r.text.empty() && r.text.size() <= MaxGifDownloadBytes)
+			{
+				ID3D11Device* localDevice = nullptr;
+				{
+					std::lock_guard<std::mutex> devLock(mutex);
+					localDevice = device;
+				}
+				if (localDevice)
+				{
+					loaded = LoadGifFromMemory(
+						reinterpret_cast<const unsigned char*>(r.text.data()),
+						r.text.size(), localDevice, newGif);
+					if (!loaded)
+					{
+						std::cerr << "[GIF] WIC decode failed for " << url << "\n";
+					}
+				}
+			}
+			else if (!TaskPool::IsShuttingDown())
+			{
+				std::cerr << "[GIF] HTTP " << r.status_code << " for " << url << "\n";
+			}
+		}
+
+		if (shouldUninit) { CoUninitialize(); }
+
+		std::lock_guard<std::mutex> innerLock(mutex);
+		if (TaskPool::IsShuttingDown() || !device)
+		{
+			newGif.ReleaseFrames();
+			return;
+		}
+
+		EmoteTexture& dst = gifCache[url];
+		dst.lastUsed = std::chrono::steady_clock::now();
+		if (loaded)
+		{
+			dst.ReleaseFrames();
+			dst = std::move(newGif);
+			dst.inFlight = false;
+			dst.lastUsed = std::chrono::steady_clock::now();
+			EvictOldestGifsLocked();
+		}
+		else
+		{
+			newGif.ReleaseFrames();
+			dst.inFlight = false;
+			dst.retryAfter = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+		}
+	});
+
+	return GifFrame{ nullptr, 0.0f, 0.0f, true };
+}
+
+bool Emotes::LoadGifFromMemory(const unsigned char* buffer, size_t bufferLength, ID3D11Device* d3dDevice, EmoteTexture& outGif)
+{
+	if (!buffer || bufferLength == 0 || bufferLength > static_cast<size_t>(UINT_MAX) || !d3dDevice)
+	{
+		return false;
+	}
+
+	ComPtr<IWICImagingFactory> factory;
+	if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&factory)))) { return false; }
+
+	ComPtr<IWICStream> stream;
+	if (FAILED(factory->CreateStream(&stream))) { return false; }
+	if (FAILED(stream->InitializeFromMemory(const_cast<BYTE*>(buffer), static_cast<DWORD>(bufferLength)))) { return false; }
+
+	ComPtr<IWICBitmapDecoder> decoder;
+	if (FAILED(factory->CreateDecoderFromStream(stream.Get(), nullptr, WICDecodeMetadataCacheOnLoad, &decoder))) { return false; }
+
+	UINT frameCount = 0;
+	if (FAILED(decoder->GetFrameCount(&frameCount)) || frameCount == 0) { return false; }
+
+	UINT logicalWidth = 0, logicalHeight = 0;
+	ComPtr<IWICMetadataQueryReader> decoderMetadata;
+	if (SUCCEEDED(decoder->GetMetadataQueryReader(&decoderMetadata)))
+	{
+		PROPVARIANT propValue;
+		PropVariantInit(&propValue);
+		if (SUCCEEDED(decoderMetadata->GetMetadataByName(L"/logscrdesc/Width", &propValue)) && propValue.vt == VT_UI2) { logicalWidth = propValue.uiVal; }
+		PropVariantClear(&propValue);
+
+		if (SUCCEEDED(decoderMetadata->GetMetadataByName(L"/logscrdesc/Height", &propValue)) && propValue.vt == VT_UI2) { logicalHeight = propValue.uiVal; }
+		PropVariantClear(&propValue);
+	}
+
+	if (logicalWidth == 0 || logicalHeight == 0)
+	{
+		ComPtr<IWICBitmapFrameDecode> firstFrame;
+		if (SUCCEEDED(decoder->GetFrame(0, &firstFrame))) { firstFrame->GetSize(&logicalWidth, &logicalHeight); }
+	}
+
+	if (logicalWidth == 0 || logicalHeight == 0 || logicalWidth > MaxEmoteDimension || logicalHeight > MaxEmoteDimension)
+	{
+		return false;
+	}
+
+	uint64_t canvasStride64 = static_cast<uint64_t>(logicalWidth) * 4u;
+	uint64_t canvasBufSize64 = canvasStride64 * static_cast<uint64_t>(logicalHeight);
+	if (canvasBufSize64 == 0 || canvasBufSize64 > 64ull * 1024ull * 1024ull) { return false; }
+
+	UINT outW = logicalWidth;
+	UINT outH = logicalHeight;
+	if (outW > MaxGifTargetDimension || outH > MaxGifTargetDimension)
+	{
+		if (outW >= outH)
+		{
+			outW = MaxGifTargetDimension;
+			outH = std::max<UINT>(1, static_cast<UINT>((static_cast<uint64_t>(logicalHeight) * MaxGifTargetDimension) / logicalWidth));
+		}
+		else
+		{
+			outH = MaxGifTargetDimension;
+			outW = std::max<UINT>(1, static_cast<UINT>((static_cast<uint64_t>(logicalWidth) * MaxGifTargetDimension) / logicalHeight));
+		}
+	}
+
+	const bool needsDownsample = (outW != logicalWidth || outH != logicalHeight);
+	std::vector<BYTE> scaledBuf(needsDownsample ? (static_cast<size_t>(outW) * outH * 4) : 0);
+
+	const UINT frameStep = (frameCount > MaxGifUploadedFrames)
+		? ((frameCount + MaxGifUploadedFrames - 1) / MaxGifUploadedFrames)
+		: 1;
+
+	const UINT canvasStride = static_cast<UINT>(canvasStride64);
+	std::vector<BYTE> canvas(static_cast<size_t>(canvasBufSize64), 0);
+	std::vector<BYTE> previousCanvas;
+
+	int accumulatedDelayMs = 0;
+
+	for (UINT i = 0; i < frameCount; ++i)
+	{
+		ComPtr<IWICBitmapFrameDecode> frame;
+		if (FAILED(decoder->GetFrame(i, &frame))) { continue; }
+
+		int frameDelayMs = 33;
+		UINT frameLeft = 0, frameTop = 0;
+		BYTE disposal = 0;
+
+		ComPtr<IWICMetadataQueryReader> frameMetadata;
+		if (SUCCEEDED(frame->GetMetadataQueryReader(&frameMetadata)))
+		{
+			PROPVARIANT propValue;
+			PropVariantInit(&propValue);
+
+			if (SUCCEEDED(frameMetadata->GetMetadataByName(L"/grctlext/Delay", &propValue)))
+			{
+				if (propValue.vt == VT_UI2 && propValue.uiVal > 0) { frameDelayMs = propValue.uiVal * 10; }
+				PropVariantClear(&propValue);
+			}
+			if (SUCCEEDED(frameMetadata->GetMetadataByName(L"/imgdesc/Left", &propValue)))
+			{
+				if (propValue.vt == VT_UI2) { frameLeft = propValue.uiVal; }
+				PropVariantClear(&propValue);
+			}
+			if (SUCCEEDED(frameMetadata->GetMetadataByName(L"/imgdesc/Top", &propValue)))
+			{
+				if (propValue.vt == VT_UI2) { frameTop = propValue.uiVal; }
+				PropVariantClear(&propValue);
+			}
+			if (SUCCEEDED(frameMetadata->GetMetadataByName(L"/grctlext/Disposal", &propValue)))
+			{
+				if (propValue.vt == VT_UI1) { disposal = propValue.bVal; }
+				PropVariantClear(&propValue);
+			}
+		}
+
+		if (frameDelayMs <= 0) { frameDelayMs = 33; }
+		if (disposal == 3) { previousCanvas = canvas; }
+
+		ComPtr<IWICFormatConverter> converter;
+		if (FAILED(factory->CreateFormatConverter(&converter))) { continue; }
+		if (FAILED(converter->Initialize(frame.Get(), GUID_WICPixelFormat32bppRGBA, WICBitmapDitherTypeNone, nullptr, 0.0, WICBitmapPaletteTypeCustom))) { continue; }
+
+		UINT frameWidth = 0, frameHeight = 0;
+		if (FAILED(converter->GetSize(&frameWidth, &frameHeight))) { continue; }
+		if (frameWidth == 0 || frameHeight == 0 || frameWidth > MaxEmoteDimension || frameHeight > MaxEmoteDimension) { continue; }
+
+		uint64_t frameStride64 = static_cast<uint64_t>(frameWidth) * 4u;
+		uint64_t frameBufSize64 = frameStride64 * static_cast<uint64_t>(frameHeight);
+		if (frameBufSize64 == 0 || frameBufSize64 > 64ull * 1024ull * 1024ull) { continue; }
+
+		UINT frameStride = static_cast<UINT>(frameStride64);
+		std::vector<BYTE> framePixels(static_cast<size_t>(frameBufSize64));
+		if (FAILED(converter->CopyPixels(nullptr, frameStride, static_cast<UINT>(framePixels.size()), framePixels.data()))) { continue; }
+
+		for (UINT y = 0; y < frameHeight; ++y)
+		{
+			uint64_t dstY = static_cast<uint64_t>(frameTop) + y;
+			if (dstY >= logicalHeight) { continue; }
+
+			for (UINT x = 0; x < frameWidth; ++x)
+			{
+				uint64_t dstX = static_cast<uint64_t>(frameLeft) + x;
+				if (dstX >= logicalWidth) { continue; }
+
+				const BYTE* src = &framePixels[(static_cast<size_t>(y) * frameStride) + (static_cast<size_t>(x) * 4)];
+				BYTE* dst = &canvas[(static_cast<size_t>(dstY) * canvasStride) + (static_cast<size_t>(dstX) * 4)];
+
+				BYTE srcA = src[3];
+				if (srcA == 255)
+				{
+					dst[0] = src[0];
+					dst[1] = src[1];
+					dst[2] = src[2];
+					dst[3] = 255;
+				}
+				else if (srcA > 0)
+				{
+					float alpha = srcA / 255.0f;
+					float invAlpha = 1.0f - alpha;
+					dst[0] = static_cast<BYTE>(src[0] * alpha + dst[0] * invAlpha);
+					dst[1] = static_cast<BYTE>(src[1] * alpha + dst[1] * invAlpha);
+					dst[2] = static_cast<BYTE>(src[2] * alpha + dst[2] * invAlpha);
+					dst[3] = static_cast<BYTE>(std::min(255.0f, srcA + dst[3] * invAlpha));
+				}
+			}
+		}
+
+		accumulatedDelayMs += frameDelayMs;
+
+		const bool shouldUpload = (i % frameStep == 0) || (i + 1 == frameCount);
+		if (shouldUpload && outGif.frames.size() < MaxGifUploadedFrames)
+		{
+			const BYTE* uploadPixels = canvas.data();
+			UINT uploadPitch = canvasStride;
+			if (needsDownsample)
+			{
+				DownsampleRgba(canvas.data(), logicalWidth, logicalHeight, scaledBuf.data(), outW, outH);
+				uploadPixels = scaledBuf.data();
+				uploadPitch = outW * 4;
+			}
+
+			D3D11_TEXTURE2D_DESC desc = {};
+			desc.Width = outW;
+			desc.Height = outH;
+			desc.MipLevels = 1;
+			desc.ArraySize = 1;
+			desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+			desc.SampleDesc.Count = 1;
+			desc.Usage = D3D11_USAGE_DEFAULT;
+			desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+
+			D3D11_SUBRESOURCE_DATA subData = {};
+			subData.pSysMem = uploadPixels;
+			subData.SysMemPitch = uploadPitch;
+
+			ComPtr<ID3D11Texture2D> pTexture;
+			if (SUCCEEDED(d3dDevice->CreateTexture2D(&desc, &subData, &pTexture)))
+			{
+				ID3D11ShaderResourceView* srv = nullptr;
+				D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc = {};
+				srvDesc.Format = desc.Format;
+				srvDesc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+				srvDesc.Texture2D.MipLevels = 1;
+
+				if (SUCCEEDED(d3dDevice->CreateShaderResourceView(pTexture.Get(), &srvDesc, &srv)) && srv)
+				{
+					outGif.frames.push_back(srv);
+					outGif.delays.push_back(accumulatedDelayMs);
+					outGif.totalDurationMs += accumulatedDelayMs;
+					accumulatedDelayMs = 0;
+				}
+			}
+		}
+
+		if (disposal == 2)
+		{
+			for (UINT y = 0; y < frameHeight; ++y)
+			{
+				uint64_t dstY = static_cast<uint64_t>(frameTop) + y;
+				if (dstY >= logicalHeight) { continue; }
+
+				for (UINT x = 0; x < frameWidth; ++x)
+				{
+					uint64_t dstX = static_cast<uint64_t>(frameLeft) + x;
+					if (dstX >= logicalWidth) { continue; }
+
+					BYTE* dst = &canvas[(static_cast<size_t>(dstY) * canvasStride) + (static_cast<size_t>(dstX) * 4)];
+					dst[0] = 0;
+					dst[1] = 0;
+					dst[2] = 0;
+					dst[3] = 0;
+				}
+			}
+		}
+		else if (disposal == 3 && !previousCanvas.empty())
+		{
+			canvas = previousCanvas;
+		}
+	}
+
+	outGif.width = outW;
+	outGif.height = outH;
+	outGif.isAnimated = (outGif.frames.size() > 1);
+	return !outGif.frames.empty();
 }
 
 ID3D11ShaderResourceView* Emotes::GetEmote(const std::string& emoteId, bool isJumbo)

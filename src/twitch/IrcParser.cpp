@@ -94,6 +94,7 @@ std::optional<ChatMessage> TwitchBot::ParseMsg(std::string_view raw)
 				else if (key == "badge-info") { msg.badgeInfo = val; }
 				else if (key == "custom-reward-id") { msg.customRewardId = val; }
 				else if (key == "emotes") { msg.emotes = ParseEmotes(std::string{ val }); }
+				else if (key == "gifs") { msg.gifs = ParseGifs(val); }
 
 				else if (key == "reply-parent-msg-id") { msg.replyParentId = val; }
 				else if (key == "reply-parent-display-name") { msg.replyParentUser = val; }
@@ -153,10 +154,11 @@ std::optional<ChatMessage> TwitchBot::ParseMsg(std::string_view raw)
 		}
 	}
 
-	if (!msg.emotes.empty())
+	if (!msg.emotes.empty() || !msg.gifs.empty())
 	{
 		msg.segments.clear();
 
+		// Build Unicode codepoint -> UTF-8 byte offset table (Twitch emote & gif offsets are codepoint indices).
 		std::vector<size_t> cpOffsets;
 		cpOffsets.reserve(msg.text.size() + 1);
 		for (size_t bytePos = 0; bytePos < msg.text.size(); )
@@ -167,14 +169,37 @@ std::optional<ChatMessage> TwitchBot::ParseMsg(std::string_view raw)
 		}
 		cpOffsets.push_back(msg.text.size());
 
+		struct MediaSpan
+		{
+			bool isGif = false;
+			int startIndex = 0;
+			int endIndex = 0;
+			size_t sourceIdx = 0;
+		};
+
+		std::vector<MediaSpan> spans;
+		spans.reserve(msg.emotes.size() + msg.gifs.size());
+		for (size_t i = 0; i < msg.emotes.size(); ++i)
+		{
+			spans.push_back({ false, msg.emotes[i].startIndex, msg.emotes[i].endIndex, i });
+		}
+		for (size_t i = 0; i < msg.gifs.size(); ++i)
+		{
+			spans.push_back({ true, msg.gifs[i].startIndex, msg.gifs[i].endIndex, i });
+		}
+		std::sort(spans.begin(), spans.end(), [](const MediaSpan& a, const MediaSpan& b) {
+			if (a.startIndex != b.startIndex) { return a.startIndex < b.startIndex; }
+			return a.isGif && !b.isGif;
+		});
+
 		const size_t totalCodepoints = cpOffsets.size() - 1;
 		size_t currentCp = 0;
 
-		for (const auto& placement : msg.emotes)
+		for (const auto& span : spans)
 		{
-			if (placement.startIndex < 0 || placement.endIndex < placement.startIndex) { continue; }
-			size_t startCp = static_cast<size_t>(placement.startIndex);
-			size_t endCp = static_cast<size_t>(placement.endIndex);
+			if (span.startIndex < 0 || span.endIndex < span.startIndex) { continue; }
+			size_t startCp = static_cast<size_t>(span.startIndex);
+			size_t endCp = static_cast<size_t>(span.endIndex);
 			if (startCp < currentCp || startCp >= totalCodepoints) { continue; }
 			endCp = std::min(endCp, totalCodepoints - 1);
 
@@ -185,7 +210,18 @@ std::optional<ChatMessage> TwitchBot::ParseMsg(std::string_view raw)
 				AppendTextWithEmojis(msg.segments, msg.text.substr(byteStart, byteEnd - byteStart), msg.bits > 0);
 			}
 
-			msg.segments.push_back(EmoteSegment{ placement.imageId });
+			if (span.isGif)
+			{
+				const auto& g = msg.gifs[span.sourceIdx];
+				size_t byteStart = cpOffsets[startCp];
+				size_t byteEnd = cpOffsets[endCp + 1];
+				std::string altText = msg.text.substr(byteStart, byteEnd - byteStart);
+				msg.segments.push_back(GifSegment{ g.gifId, g.url, std::move(altText) });
+			}
+			else
+			{
+				msg.segments.push_back(EmoteSegment{ msg.emotes[span.sourceIdx].imageId });
+			}
 			currentCp = endCp + 1;
 		}
 
@@ -587,6 +623,65 @@ std::vector<EmotePlacement> TwitchBot::ParseEmotes(const std::string& rawEmotes)
 	return placements;
 }
 
+std::vector<GifPlacement> TwitchBot::ParseGifs(std::string_view rawGifs)
+{
+	// Format: <start>-<end>|<gifID>|<gifURL>[,<start>-<end>|<gifID>|<gifURL>...]
+	std::vector<GifPlacement> placements;
+	if (rawGifs.empty()) { return placements; }
+
+	size_t pos = 0;
+	while (pos < rawGifs.size())
+	{
+		size_t comma = rawGifs.find(',', pos);
+		std::string_view entry = (comma == std::string_view::npos)
+			? rawGifs.substr(pos)
+			: rawGifs.substr(pos, comma - pos);
+
+		size_t pipe1 = entry.find('|');
+		if (pipe1 != std::string_view::npos)
+		{
+			size_t pipe2 = entry.find('|', pipe1 + 1);
+			if (pipe2 != std::string_view::npos)
+			{
+				std::string_view rangePart = entry.substr(0, pipe1);
+				std::string_view idPart = entry.substr(pipe1 + 1, pipe2 - pipe1 - 1);
+				std::string_view urlPart = entry.substr(pipe2 + 1);
+
+				size_t dash = rangePart.find('-');
+				if (dash != std::string_view::npos)
+				{
+					int startIdx = -1;
+					int endIdx = -1;
+					auto [p1, ec1] = std::from_chars(rangePart.data(), rangePart.data() + dash, startIdx);
+					auto [p2, ec2] = std::from_chars(rangePart.data() + dash + 1, rangePart.data() + rangePart.size(), endIdx);
+					std::string url = UnescapeIrcTag(urlPart);
+
+					if (ec1 == std::errc{} && ec2 == std::errc{} &&
+						startIdx >= 0 && endIdx >= startIdx &&
+						(url.starts_with("https://") || url.starts_with("http://")))
+					{
+						placements.push_back(GifPlacement{
+							UnescapeIrcTag(idPart),
+							std::move(url),
+							startIdx,
+							endIdx
+						});
+					}
+				}
+			}
+		}
+
+		if (comma == std::string_view::npos) { break; }
+		pos = comma + 1;
+	}
+
+	std::sort(placements.begin(), placements.end(), [](const GifPlacement& a, const GifPlacement& b) {
+		return a.startIndex < b.startIndex;
+	});
+
+	return placements;
+}
+
 void TwitchBot::ParseState(std::string_view raw, TwitchUser& user)
 {
 	if (raw.starts_with('@'))
@@ -780,7 +875,7 @@ AutoModAction TwitchBot::EvaluateMessage(ChatMessage& msg)
 		return msg.firstMsg ? AutoModAction::Ban : AutoModAction::Timeout;
 	}
 
-	if (msg.firstMsg)
+	if (msg.firstMsg && msg.gifs.empty())
 	{
 		static constexpr std::array<std::string_view, 6> linkIndicators = {
 			"http://", "https://", "www.", ".com", ".gg/", ".xyz"

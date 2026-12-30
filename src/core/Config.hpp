@@ -72,6 +72,7 @@ struct ConfigSettings
 	QueueConfig queue;
 
 	std::string themeName = "Wisteria";
+	bool showChatGifs = true;
 };
 
 class Config

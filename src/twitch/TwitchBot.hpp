@@ -75,6 +75,14 @@ struct EmotePlacement
 	int endIndex = 0;
 };
 
+struct GifPlacement
+{
+	std::string gifId;
+	std::string url;
+	int startIndex = 0;
+	int endIndex = 0;
+};
+
 struct CheermoteTier
 {
 	int minBits = 0;
@@ -105,7 +113,14 @@ struct LinkSegment
 	std::string url;
 };
 
-using ChatSegment = std::variant<TextSegment, EmoteSegment, CheerSegment, LinkSegment>;
+struct GifSegment
+{
+	std::string gifId;
+	std::string url;
+	std::string altText;
+};
+
+using ChatSegment = std::variant<TextSegment, EmoteSegment, CheerSegment, LinkSegment, GifSegment>;
 
 struct ChatMessage
 {
@@ -154,6 +169,7 @@ struct ChatMessage
 	std::string customRewardId;
 	std::string messageEffect;
 	std::vector<EmotePlacement> emotes;
+	std::vector<GifPlacement> gifs;
 
 	std::string replyParentId;
 	std::string replyParentUser;
@@ -239,6 +255,7 @@ private:
 	static void AppendTextWithEmojis(std::vector<ChatSegment>& segments, const std::string& text, bool hasBits = false);
 	static bool IsExactMention(const std::vector<ChatSegment>& segments);
 	static std::vector<EmotePlacement> ParseEmotes(const std::string& rawEmotes);
+	static std::vector<GifPlacement> ParseGifs(std::string_view rawGifs);
 	static void ParseState(std::string_view raw, TwitchUser& user);
 	static std::optional<ParsedLink> TryParseLink(std::string_view word);
 	static std::string FormatEffectName(std::string_view rawId);

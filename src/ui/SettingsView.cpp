@@ -342,23 +342,53 @@ void Config::RenderSettingsWindow()
 				ImGui::PopStyleColor();
 				ImGui::SameLine();
 
-				if (Updater::State() == UpdateState::Available)
+				const UpdateState updState = Updater::State();
+				if (updState == UpdateState::Available)
 				{
+					ImGui::PushStyleColor(ImGuiCol_Button, Theme::Current().accent);
+					ImGui::PushStyleColor(ImGuiCol_Text, Theme::AccentText());
 					std::string label = "Update to " + Updater::AvailableVersion();
 					if (ImGui::Button(label.c_str()))
 					{
 						Updater::DownloadAndApplyAsync();
 					}
+					ImGui::PopStyleColor(2);
 				}
-				else if (Updater::State() == UpdateState::Downloading)
+				else if (updState == UpdateState::Downloading)
 				{
 					ImGui::Text("Updating... %d%%", Updater::DownloadProgress());
+				}
+				else
+				{
+					const bool isChecking = (updState == UpdateState::Checking);
+					ImGui::BeginDisabled(isChecking);
+					if (ImGui::Button(isChecking ? "Checking..." : "Check for Updates"))
+					{
+						Updater::CheckAsync();
+					}
+					ImGui::EndDisabled();
 				}
 
 				ImGui::SameLine();
 				if (ImGui::Button("Patch Notes"))
 				{
 					PatchNotes::OpenAll();
+				}
+
+				if (updState == UpdateState::UpToDate || updState == UpdateState::Error)
+				{
+					std::string updMsg = Updater::StatusMessage();
+					if (!updMsg.empty())
+					{
+						ImVec4 msgCol = (updState == UpdateState::Error)
+							? ImVec4(1.0f, 0.45f, 0.45f, 1.0f)
+							: ImVec4(0.35f, 0.85f, 0.50f, 1.0f);
+						ImGui::PushFont(TwitchBot::headerFont);
+						ImGui::PushStyleColor(ImGuiCol_Text, msgCol);
+						ImGui::TextWrapped("%s", updMsg.c_str());
+						ImGui::PopStyleColor();
+						ImGui::PopFont();
+					}
 				}
 
 				ImGui::Spacing();

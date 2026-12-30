@@ -158,7 +158,6 @@ std::optional<ChatMessage> TwitchBot::ParseMsg(std::string_view raw)
 	{
 		msg.segments.clear();
 
-		// Build Unicode codepoint -> UTF-8 byte offset table (Twitch emote & gif offsets are codepoint indices).
 		std::vector<size_t> cpOffsets;
 		cpOffsets.reserve(msg.text.size() + 1);
 		for (size_t bytePos = 0; bytePos < msg.text.size(); )
@@ -625,7 +624,6 @@ std::vector<EmotePlacement> TwitchBot::ParseEmotes(const std::string& rawEmotes)
 
 std::vector<GifPlacement> TwitchBot::ParseGifs(std::string_view rawGifs)
 {
-	// Format: <start>-<end>|<gifID>|<gifURL>[,<start>-<end>|<gifID>|<gifURL>...]
 	std::vector<GifPlacement> placements;
 	if (rawGifs.empty()) { return placements; }
 

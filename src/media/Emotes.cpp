@@ -40,7 +40,6 @@ namespace
 		return fallback;
 	}
 
-	// Bilinear downsample of an RGBA8 buffer when a GIF exceeds MaxGifTargetDimension.
 	void DownsampleRgba(
 		const BYTE* src, UINT srcW, UINT srcH,
 		BYTE* dst, UINT dstW, UINT dstH)

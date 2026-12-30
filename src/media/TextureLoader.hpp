@@ -22,5 +22,6 @@ namespace TextureLoader
 		size_t size);
 
 	std::vector<uint8_t> ResizeAndEncodeJpeg(const std::filesystem::path& filepath, uint32_t maxDim = 512);
+	std::vector<uint8_t> ResizeAndEncodeJpegFromMemory(const void* data, size_t size, uint32_t maxDim = 512);
 }
 

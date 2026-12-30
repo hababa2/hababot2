@@ -67,6 +67,9 @@
     <ClCompile Include="src\features\Commands.cpp">
       <Filter>Source Files\features</Filter>
     </ClCompile>
+    <ClCompile Include="src\features\SngReader.cpp">
+      <Filter>Source Files\features</Filter>
+    </ClCompile>
     <ClCompile Include="src\features\SongLibrary.cpp">
       <Filter>Source Files\features</Filter>
     </ClCompile>
@@ -181,6 +184,9 @@
       <Filter>Source Files\core</Filter>
     </ClInclude>
     <ClInclude Include="src\features\Commands.hpp">
+      <Filter>Source Files\features</Filter>
+    </ClInclude>
+    <ClInclude Include="src\features\SngReader.hpp">
       <Filter>Source Files\features</Filter>
     </ClInclude>
     <ClInclude Include="src\features\SongLibrary.hpp">

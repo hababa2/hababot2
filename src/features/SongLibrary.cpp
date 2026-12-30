@@ -1,5 +1,6 @@
 #include "features/SongLibrary.hpp"
 
+#include "features/SngReader.hpp"
 #include "twitch/TwitchBot.hpp"
 #include "core/Paths.hpp"
 
@@ -476,6 +477,40 @@ void SongLibrary::ScanAsync()
 						bool isFile = it->is_regular_file(ec);
 						if (!ec && isFile)
 						{
+							auto applyMetadataField = [](ScannedSong& song, std::string_view rawKey, std::string_view rawVal) {
+								std::string key = StripCloneHeroTags(rawKey);
+								std::transform(key.begin(), key.end(), key.begin(),
+									[](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+
+								std::string val = StripCloneHeroTags(rawVal);
+
+								if (key == "name") { song.name = std::move(val); }
+								else if (key == "artist") { song.artist = std::move(val); }
+								else if (key == "charter" || (key == "frets" && song.charter.empty()))
+								{
+									song.charter = std::move(val);
+								}
+								else if (key == "genre") { song.genre = std::move(val); }
+								else if (key == "song_length")
+								{
+									int64_t ms = 0;
+									if (TryParseInt(val, ms) && ms > 0) { song.songLengthMs = ms; }
+								}
+								else if (key.starts_with("diff_"))
+								{
+									int64_t diff = -1;
+									if (TryParseInt(val, diff) && diff >= 0)
+									{
+										if (key == "diff_guitar") { song.instruments |= InstrumentGuitar; }
+										else if (key == "diff_bass") { song.instruments |= InstrumentBass; }
+										else if (key == "diff_rhythm") { song.instruments |= InstrumentRhythm; }
+										else if (key == "diff_drums") { song.instruments |= InstrumentDrums; }
+										else if (key == "diff_drums_real") { song.instruments |= InstrumentDrums; }
+										else if (key == "diff_keys") { song.instruments |= InstrumentKeys; }
+									}
+								}
+							};
+
 							std::wstring filename = it->path().filename().wstring();
 							std::transform(filename.begin(), filename.end(), filename.begin(), ::towlower);
 
@@ -497,37 +532,10 @@ void SongLibrary::ScanAsync()
 										size_t eq = line.find('=');
 										if (eq == std::string::npos) { continue; }
 
-										std::string key = StripCloneHeroTags(std::string_view(line).substr(0, eq));
-										std::transform(key.begin(), key.end(), key.begin(),
-											[](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-
-										std::string val = StripCloneHeroTags(std::string_view(line).substr(eq + 1));
-
-										if (key == "name") { song.name = std::move(val); }
-										else if (key == "artist") { song.artist = std::move(val); }
-										else if (key == "charter" || (key == "frets" && song.charter.empty()))
-										{
-											song.charter = std::move(val);
-										}
-										else if (key == "genre") { song.genre = std::move(val); }
-										else if (key == "song_length")
-										{
-											int64_t ms = 0;
-											if (TryParseInt(val, ms) && ms > 0) { song.songLengthMs = ms; }
-										}
-										else if (key.starts_with("diff_"))
-										{
-											int64_t diff = -1;
-											if (TryParseInt(val, diff) && diff >= 0)
-											{
-												if (key == "diff_guitar") { song.instruments |= InstrumentGuitar; }
-												else if (key == "diff_bass") { song.instruments |= InstrumentBass; }
-												else if (key == "diff_rhythm") { song.instruments |= InstrumentRhythm; }
-												else if (key == "diff_drums") { song.instruments |= InstrumentDrums; }
-												else if (key == "diff_drums_real") { song.instruments |= InstrumentDrums; }
-												else if (key == "diff_keys") { song.instruments |= InstrumentKeys; }
-											}
-										}
+										applyMetadataField(
+											song,
+											std::string_view(line).substr(0, eq),
+											std::string_view(line).substr(eq + 1));
 									}
 
 									if (!IsBlank(song.name) && !IsBlank(song.artist))
@@ -535,6 +543,18 @@ void SongLibrary::ScanAsync()
 										song.folder = it->path().parent_path();
 										scanned.push_back(std::move(song));
 									}
+								}
+							}
+							else if (SngReader::IsSngFile(it->path()))
+							{
+								ScannedSong song;
+								bool ok = SngReader::ReadMetadata(it->path(), [&](std::string_view k, std::string_view v) {
+									applyMetadataField(song, k, v);
+								});
+								if (ok && !IsBlank(song.name) && !IsBlank(song.artist))
+								{
+									song.folder = it->path();
+									scanned.push_back(std::move(song));
 								}
 							}
 						}
@@ -712,6 +732,7 @@ namespace
 			std::wstring_view name(info->FileName, info->FileNameLength / sizeof(wchar_t));
 
 			if (EndsWithInsensitive(name, L"song.ini") ||
+				EndsWithInsensitive(name, L".sng") ||
 				info->Action == FILE_ACTION_ADDED ||
 				info->Action == FILE_ACTION_REMOVED ||
 				info->Action == FILE_ACTION_RENAMED_OLD_NAME ||

@@ -127,6 +127,7 @@
     <ClCompile Include="src\core\Paths.cpp" />
     <ClCompile Include="src\core\TaskPool.cpp" />
     <ClCompile Include="src\features\Commands.cpp" />
+    <ClCompile Include="src\features\SngReader.cpp" />
     <ClCompile Include="src\features\SongLibrary.cpp" />
     <ClCompile Include="src\features\SongQueue.cpp" />
     <ClCompile Include="src\media\BackgroundPattern.cpp" />
@@ -166,6 +167,7 @@
     <ClInclude Include="src\core\Queue.hpp" />
     <ClInclude Include="src\core\TaskPool.hpp" />
     <ClInclude Include="src\features\Commands.hpp" />
+    <ClInclude Include="src\features\SngReader.hpp" />
     <ClInclude Include="src\features\SongLibrary.hpp" />
     <ClInclude Include="src\features\SongQueue.hpp" />
     <ClInclude Include="src\media\BackgroundPattern.hpp" />

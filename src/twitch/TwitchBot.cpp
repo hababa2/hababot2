@@ -484,6 +484,10 @@ asio::awaitable<void> TwitchBot::ConnectToRelay()
 
 			std::cout << "[Relay] Connected to central hub as " << channel << "\n";
 			SendToRelay(SongLibrary::GetPayload());
+			SongQueue::BroadcastTheme();
+			SongQueue::BroadcastState();
+			SongQueue::BroadcastQueue();
+			SongQueue::BroadcastNowPlaying();
 
 			beast::flat_buffer buffer;
 			while (isRunning.load())

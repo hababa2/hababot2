@@ -3,6 +3,7 @@
 #include "core/Config.hpp"
 #include "core/Formatting.hpp"
 #include "core/Paths.hpp"
+#include "features/SngReader.hpp"
 #include "features/SongLibrary.hpp"
 #include "media/TextureLoader.hpp"
 #include "twitch/TwitchBot.hpp"
@@ -372,17 +373,48 @@ void SongQueue::UpdateAlbumArt(std::string_view currentSongRaw)
 {
 	ClearAlbumArt();
 
-	std::filesystem::path folder = SongLibrary::FindSongFolder(currentSongRaw);
-	if (folder.empty()) { return; }
+	std::filesystem::path songSource = SongLibrary::FindSongFolder(currentSongRaw);
+	if (songSource.empty()) { return; }
+
+	std::error_code ec;
+	if (SngReader::IsSngFile(songSource) && std::filesystem::is_regular_file(songSource, ec) && !ec)
+	{
+		std::vector<uint8_t> artBytes;
+		if (SngReader::ExtractAlbumArt(songSource, artBytes) && !artBytes.empty())
+		{
+			ID3D11ShaderResourceView* loadedSrv = TextureLoader::CreateSrvFromMemory(
+				Window::GetDevice(), Window::GetContext(), artBytes.data(), artBytes.size());
+			if (loadedSrv)
+			{
+				currentAlbumArt = loadedSrv;
+				std::string uri;
+				if (artBytes.size() <= 512 * 1024)
+				{
+					uri = EncodeImageToDataUri(artBytes.data(), artBytes.size());
+				}
+				else
+				{
+					std::vector<uint8_t> compressed = TextureLoader::ResizeAndEncodeJpegFromMemory(
+						artBytes.data(), artBytes.size(), 512);
+					if (!compressed.empty())
+					{
+						uri = EncodeImageToDataUri(compressed.data(), compressed.size());
+					}
+				}
+				std::lock_guard<std::mutex> lock(mtx);
+				currentAlbumArtDataUri = std::move(uri);
+			}
+		}
+		return;
+	}
 
 	static constexpr std::array<const char*, 4> candidates = {
 		"album.png", "album.jpg", "album.jpeg", "album.webp"
 	};
 
-	std::error_code ec;
 	for (const char* filename : candidates)
 	{
-		std::filesystem::path artPath = folder / filename;
+		std::filesystem::path artPath = songSource / filename;
 		if (std::filesystem::exists(artPath, ec))
 		{
 			ID3D11ShaderResourceView* loadedSrv = TextureLoader::CreateSrvFromFile(Window::GetDevice(), Window::GetContext(), artPath);

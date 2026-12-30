@@ -97,6 +97,7 @@ void TwitchBot::Render()
 		if (msg.action == ChatQueueAction::AddMessage)
 		{
 			if (msg.text.starts_with('!')) { Commands::RunCommand(msg); }
+			RecordChatterRoleHint(msg);
 
 			chatHistory.push_back(std::move(msg));
 
@@ -491,6 +492,10 @@ void TwitchBot::Render()
 		{
 			RenderQueueWindow();
 		}
+		if (Config::data.window.showChatterList)
+		{
+			RenderChatterListWindow();
+		}
 	}
 
 	ImGui::Render();
@@ -872,6 +877,319 @@ void TwitchBot::RenderQueueWindow()
 		ImGui::PopFont();
 
 		SongQueue::RenderSongQueue();
+	}
+	else
+	{
+		ImGui::PopStyleVar();
+		ImGui::PopFont();
+	}
+	ImGui::End();
+}
+
+void TwitchBot::RenderChatterListWindow()
+{
+	FetchChattersAsync(false);
+
+	ImGuiWindowClass chatterClass;
+	chatterClass.ViewportFlagsOverrideSet = ImGuiViewportFlags_NoAutoMerge;
+	chatterClass.ViewportFlagsOverrideClear = ImGuiViewportFlags_NoTaskBarIcon;
+
+	if (Config::data.window.chatterAlwaysOnTop) { chatterClass.ViewportFlagsOverrideSet |= ImGuiViewportFlags_TopMost; }
+	else { chatterClass.ViewportFlagsOverrideClear |= ImGuiViewportFlags_TopMost; }
+
+	ImGui::SetNextWindowClass(&chatterClass);
+
+	if (Config::data.window.hasSavedChatterBounds)
+	{
+		ImGui::SetNextWindowPos(
+			ImVec2(static_cast<float>(Config::data.window.chatterWinX),
+				static_cast<float>(Config::data.window.chatterWinY)),
+			ImGuiCond_Appearing
+		);
+		ImGui::SetNextWindowSize(
+			ImVec2(static_cast<float>(Config::data.window.chatterWinW),
+				static_cast<float>(Config::data.window.chatterWinH)),
+			ImGuiCond_Appearing
+		);
+	}
+	else
+	{
+		ImGuiViewport* mainVp = ImGui::GetMainViewport();
+		ImGui::SetNextWindowPos(ImVec2(mainVp->Pos.x - 312.0f, mainVp->Pos.y), ImGuiCond_Appearing);
+		ImGui::SetNextWindowSize(ImVec2(300.0f, mainVp->Size.y), ImGuiCond_Appearing);
+	}
+
+	ImGui::PushFont(boldFont);
+	ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8.0f, 8.0f));
+
+	ImGuiWindowFlags winFlags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoCollapse |
+		ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoMove;
+
+	if (ImGui::Begin("Chatter List", nullptr, winFlags))
+	{
+		const ThemeData& t = Theme::Current();
+		Window::EnableNativeTitleBarDrag(ImGui::GetWindowViewport()->PlatformHandle, 120, false, true, true);
+
+		const float dpiScale = ImGui::GetWindowViewport()->DpiScale;
+		const float titleBarHeight = 32.0f * dpiScale;
+		const float btnWidth = 40.0f * dpiScale;
+
+		ImVec2 winPos = ImGui::GetWindowPos();
+		ImVec2 winSize = ImGui::GetWindowSize();
+		float winWidth = winSize.x;
+
+		ImDrawList* drawList = ImGui::GetWindowDrawList();
+
+		drawList->AddRectFilled(
+			ImVec2(winPos.x, winPos.y + titleBarHeight),
+			ImVec2(winPos.x + winSize.x, winPos.y + winSize.y),
+			ImGui::GetColorU32(ImGuiCol_WindowBg)
+		);
+
+		BackgroundPattern::Render(
+			drawList,
+			ImVec2(winPos.x, winPos.y + titleBarHeight),
+			ImVec2(winPos.x + winSize.x, winPos.y + winSize.y),
+			dpiScale
+		);
+
+		drawList->AddRectFilled(
+			winPos,
+			ImVec2(winPos.x + winWidth, winPos.y + titleBarHeight),
+			ImGui::GetColorU32(ImGuiCol_TitleBgActive)
+		);
+
+		const ChatterListSnapshot snap = GetChatterListSnapshot();
+		std::string titleText = (snap.total > 0)
+			? ("Chatters (" + std::to_string(snap.total) + ")")
+			: "Chatters";
+
+		ImGui::PushStyleColor(ImGuiCol_Text, t.titleBarText);
+
+		float textY = (titleBarHeight - ImGui::GetTextLineHeight()) * 0.5f;
+		ImGui::SetCursorPos(ImVec2(12.0f * dpiScale, textY));
+		ImGui::TextUnformatted(titleText.c_str());
+
+		ImGui::PushFont(nullptr, 22.0f);
+		ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
+		ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(1.0f, 1.0f, 1.0f, 0.12f));
+		ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(1.0f, 1.0f, 1.0f, 0.20f));
+		ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 0.0f);
+		ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0.0f, 0.0f));
+
+		bool pinned = Config::data.window.chatterAlwaysOnTop;
+		ImGui::SetCursorPos(ImVec2(winWidth - btnWidth * 3.0f, 0.0f));
+		if (pinned)
+		{
+			ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(t.titleBarText.x, t.titleBarText.y, t.titleBarText.z, 0.14f));
+		}
+		if (ImGui::Button("##PinChatterTop", ImVec2(btnWidth, titleBarHeight)))
+		{
+			Config::data.window.chatterAlwaysOnTop = !Config::data.window.chatterAlwaysOnTop;
+			Config::Save();
+		}
+		if (pinned) { ImGui::PopStyleColor(); }
+
+		DrawPinIcon(drawList, ImGui::GetItemRectMin(), ImGui::GetItemRectMax(), pinned, t.titleBarText);
+		if (ImGui::IsItemHovered())
+		{
+			ImGui::PushFont(headerFont);
+			ImGui::PushStyleColor(ImGuiCol_Text, t.text);
+			ImGui::SetTooltip(pinned ? "Unpin Chatters (Always on Top: On)" : "Pin Chatters on Top (Always on Top: Off)");
+			ImGui::PopStyleColor();
+			ImGui::PopFont();
+		}
+
+		ImGui::SetCursorPos(ImVec2(winWidth - btnWidth * 2.0f, 0.0f));
+		if (ImGui::Button("\xE2\x88\x92##MinimizeChatters", ImVec2(btnWidth, titleBarHeight)))
+		{
+			Window::MinimizeWindow(ImGui::GetWindowViewport()->PlatformHandle);
+		}
+
+		ImGui::SetCursorPos(ImVec2(winWidth - btnWidth, 0.0f));
+		ImGui::PushStyleColor(ImGuiCol_ButtonHovered, t.closeHovered);
+		ImGui::PushStyleColor(ImGuiCol_ButtonActive, t.closeActive);
+		if (ImGui::Button("\xC3\x97##CloseChatters", ImVec2(btnWidth, titleBarHeight)))
+		{
+			Config::data.window.chatterWinX = static_cast<int>(winPos.x);
+			Config::data.window.chatterWinY = static_cast<int>(winPos.y);
+			Config::data.window.chatterWinW = static_cast<int>(winSize.x);
+			Config::data.window.chatterWinH = static_cast<int>(winSize.y);
+			Config::data.window.hasSavedChatterBounds = true;
+			Config::data.window.showChatterList = false;
+			Config::Save();
+		}
+		ImGui::PopStyleColor(2);
+
+		ImGui::PopStyleVar(2);
+		ImGui::PopStyleColor(4);
+		ImGui::PopFont();
+
+		const float pad = 8.0f * dpiScale;
+		ImGui::SetCursorPos(ImVec2(pad, titleBarHeight + pad));
+
+		ImGui::PopStyleVar();
+		ImGui::PopFont();
+
+		ImGui::PushFont(font);
+
+		static char filterBuf[128] = "";
+		const float refreshBtnW = 78.0f * dpiScale;
+		const float availW = winSize.x - pad * 2.0f;
+
+		ImGui::SetNextItemWidth(std::max(80.0f * dpiScale, availW - refreshBtnW - 6.0f * dpiScale));
+		ImGui::InputTextWithHint("##ChatterFilter", "Filter chatters...", filterBuf, sizeof(filterBuf));
+		ImGui::SameLine(0.0f, 6.0f * dpiScale);
+
+		ImGui::BeginDisabled(snap.isLoading);
+		if (ImGui::Button(snap.isLoading ? "..." : "Refresh", ImVec2(refreshBtnW, 0.0f)))
+		{
+			FetchChattersAsync(true);
+		}
+		ImGui::EndDisabled();
+
+		ImGui::Spacing();
+		ImGui::Separator();
+
+		const float listHeight = std::max(40.0f, winPos.y + winSize.y - ImGui::GetCursorScreenPos().y - pad);
+		ImGui::BeginChild("ChatterListScroll", ImVec2(availW, listHeight), false);
+
+		if (snap.needsReauth)
+		{
+			ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.78f, 0.35f, 1.0f));
+			ImGui::TextWrapped("%s", snap.errorMsg.c_str());
+			ImGui::PopStyleColor();
+			ImGui::Spacing();
+			if (ImGui::Button("Reconnect Twitch##ChatterReauth"))
+			{
+				OAuth::Reconnect();
+			}
+		}
+		else if (!snap.errorMsg.empty() && snap.chatters.empty())
+		{
+			ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.45f, 0.45f, 1.0f));
+			ImGui::TextWrapped("%s", snap.errorMsg.c_str());
+			ImGui::PopStyleColor();
+		}
+		else if (snap.chatters.empty())
+		{
+			ImGui::PushFont(headerFont);
+			ImGui::PushStyleColor(ImGuiCol_Text, t.textMuted);
+			ImGui::TextUnformatted(snap.isLoading ? "Loading chatters..." : "No chatters in channel.");
+			ImGui::PopStyleColor();
+			ImGui::PopFont();
+		}
+		else
+		{
+			std::string filterLower(filterBuf);
+			std::transform(filterLower.begin(), filterLower.end(), filterLower.begin(),
+				[](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+
+			const std::string broadcasterId = OAuth::BroadcasterId();
+
+			std::vector<const ChatterEntry*> broadcasters;
+			std::vector<const ChatterEntry*> moderators;
+			std::vector<const ChatterEntry*> vips;
+			std::vector<const ChatterEntry*> viewers;
+
+			for (const ChatterEntry& c : snap.chatters)
+			{
+				if (!filterLower.empty())
+				{
+					std::string nameLower = c.displayName;
+					std::transform(nameLower.begin(), nameLower.end(), nameLower.begin(),
+						[](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+					if (nameLower.find(filterLower) == std::string::npos &&
+						c.login.find(filterLower) == std::string::npos)
+					{
+						continue;
+					}
+				}
+
+				bool isBroadcaster = (!broadcasterId.empty() && c.userId == broadcasterId);
+				auto hintIt = snap.roleHints.find(c.userId);
+				if (isBroadcaster || (hintIt != snap.roleHints.end() && hintIt->second.broadcaster))
+				{
+					broadcasters.push_back(&c);
+				}
+				else if (hintIt != snap.roleHints.end() && hintIt->second.mod)
+				{
+					moderators.push_back(&c);
+				}
+				else if (hintIt != snap.roleHints.end() && hintIt->second.vip)
+				{
+					vips.push_back(&c);
+				}
+				else
+				{
+					viewers.push_back(&c);
+				}
+			}
+
+			auto renderSection = [&](const char* sectionName, const std::vector<const ChatterEntry*>& entries) {
+				if (entries.empty()) { return; }
+
+				ImGui::PushFont(headerFont);
+				ImGui::PushStyleColor(ImGuiCol_Text, t.accent);
+				ImGui::Text("%s (%zu)", sectionName, entries.size());
+				ImGui::PopStyleColor();
+				ImGui::PopFont();
+
+				for (const ChatterEntry* c : entries)
+				{
+					ImVec4 nameCol = t.text;
+					auto hintIt = snap.roleHints.find(c->userId);
+					if (hintIt != snap.roleHints.end() && !hintIt->second.colorHex.empty())
+					{
+						nameCol = HexToImvec4(hintIt->second.colorHex);
+					}
+
+					ImGui::PushID(c->userId.empty() ? c->login.c_str() : c->userId.c_str());
+					ImGui::PushStyleColor(ImGuiCol_Text, nameCol);
+					if (ImGui::Selectable(c->displayName.c_str(), false))
+					{
+						if (!c->login.empty())
+						{
+							Window::OpenUrl("https://twitch.tv/" + c->login);
+						}
+					}
+					ImGui::PopStyleColor();
+
+					if (ImGui::BeginPopupContextItem("ChatterContext"))
+					{
+						if (ImGui::MenuItem("Copy Username"))
+						{
+							ImGui::SetClipboardText(c->displayName.c_str());
+						}
+						if (!c->login.empty() && ImGui::MenuItem("Open Twitch Profile"))
+						{
+							Window::OpenUrl("https://twitch.tv/" + c->login);
+						}
+						ImGui::EndPopup();
+					}
+					ImGui::PopID();
+				}
+
+				ImGui::Spacing();
+			};
+
+			renderSection("Broadcaster", broadcasters);
+			renderSection("Moderators", moderators);
+			renderSection("VIPs", vips);
+			renderSection("Viewers", viewers);
+
+			if (broadcasters.empty() && moderators.empty() && vips.empty() && viewers.empty())
+			{
+				ImGui::PushFont(headerFont);
+				ImGui::PushStyleColor(ImGuiCol_Text, t.textMuted);
+				ImGui::TextUnformatted("No matching chatters.");
+				ImGui::PopStyleColor();
+				ImGui::PopFont();
+			}
+		}
+
+		ImGui::EndChild();
+		ImGui::PopFont();
 	}
 	else
 	{

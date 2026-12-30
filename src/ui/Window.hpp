@@ -32,7 +32,7 @@ public:
 	static bool LoadWindowPlacement();
 	static void SetAlwaysOnTop(bool enabled);
 	static void SetRenderCallback(std::function<void()> callback);
-	static void EnableNativeTitleBarDrag(void* platformHandle, int headerButtonsWidthPx = 120, bool saveQueueBounds = true, bool allowResize = true);
+	static void EnableNativeTitleBarDrag(void* platformHandle, int headerButtonsWidthPx = 120, bool saveQueueBounds = true, bool allowResize = true, bool saveChatterBounds = false);
 	static void SetTitleBarExtraWidth(int extraPx);
 	static void MinimizeWindow(void* platformHandle);
 	static void BringToFront();

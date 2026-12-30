@@ -429,6 +429,15 @@ void Config::RenderSettingsWindow()
 					Save();
 				}
 
+				if (ImGui::Checkbox("Show Chatter List", &data.window.showChatterList))
+				{
+					Save();
+					if (data.window.showChatterList)
+					{
+						TwitchBot::FetchChattersAsync(true);
+					}
+				}
+
 				float opacityPct = data.window.backgroundOpacity * 100.0f;
 				ImGui::SetNextItemWidth(220.0f);
 				if (ImGui::SliderFloat("Background Opacity", &opacityPct, 0.0f, 100.0f, "%.0f%%"))

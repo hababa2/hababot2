@@ -210,6 +210,32 @@ struct EarlyBirdSlot
 	int timesCount = 0;
 };
 
+struct ChatterEntry
+{
+	std::string userId;
+	std::string login;
+	std::string displayName;
+};
+
+struct ChatterRoleHint
+{
+	bool broadcaster = false;
+	bool mod = false;
+	bool vip = false;
+	bool subscriber = false;
+	std::string colorHex;
+};
+
+struct ChatterListSnapshot
+{
+	std::vector<ChatterEntry> chatters;
+	std::unordered_map<std::string, ChatterRoleHint> roleHints;
+	int total = 0;
+	bool isLoading = false;
+	bool needsReauth = false;
+	std::string errorMsg;
+};
+
 struct TwitchTokens;
 
 class TwitchBot
@@ -236,6 +262,10 @@ public:
 	static void ResetEarlyBirdSlots();
 	static void BroadcastEarlyBird();
 
+	static void FetchChattersAsync(bool force = false);
+	static ChatterListSnapshot GetChatterListSnapshot();
+	static void RecordChatterRoleHint(const ChatMessage& msg);
+
 	static void BanUser(const std::string& targetUserId, int durationSeconds = 0, const std::string& reason = "Spam bot");
 	static void DeleteChatMessage(const std::string& messageId);
 
@@ -256,6 +286,7 @@ private:
 	static void RenderChat();
 	static void RenderEarlyBirdBar();
 	static void RenderQueueWindow();
+	static void RenderChatterListWindow();
 	static void DrawUsername(const ChatMessage& msg);
 	static void DrawMessage(const ChatMessage& msg);
 	static void DrawPinIcon(ImDrawList* drawList, ImVec2 pMin, ImVec2 pMax, bool pinned, ImVec4 baseCol);
@@ -322,6 +353,15 @@ private:
 	static std::atomic<int> earlyBirdCount;
 	static std::mutex earlyBirdMtx;
 	static std::array<EarlyBirdSlot, 3> earlyBirdSlots;
+
+	static std::mutex chatterMtx;
+	static std::vector<ChatterEntry> chatterList;
+	static std::unordered_map<std::string, ChatterRoleHint> chatterRoleHints;
+	static int chatterTotal;
+	static std::atomic<bool> chatterLoading;
+	static bool chatterNeedsReauth;
+	static std::string chatterError;
+	static std::chrono::steady_clock::time_point chatterLastFetch;
 
 	friend class Events;
 	friend class SongQueue;

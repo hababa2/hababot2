@@ -413,13 +413,14 @@ void Window::SetAlwaysOnTop(bool enabled)
 	);
 }
 
-void Window::EnableNativeTitleBarDrag(void* platformHandle, int headerButtonsWidthPx, bool saveQueueBounds, bool allowResize)
+void Window::EnableNativeTitleBarDrag(void* platformHandle, int headerButtonsWidthPx, bool saveQueueBounds, bool allowResize, bool saveChatterBounds)
 {
 	HWND hwnd = static_cast<HWND>(platformHandle);
 	if (!hwnd) { return; }
 
 	SetPropW(hwnd, L"HababotHeaderBtnsW", reinterpret_cast<HANDLE>(static_cast<INT_PTR>(headerButtonsWidthPx)));
 	SetPropW(hwnd, L"HababotSaveQueueBounds", reinterpret_cast<HANDLE>(static_cast<INT_PTR>(saveQueueBounds ? 1 : 0)));
+	SetPropW(hwnd, L"HababotSaveChatterBounds", reinterpret_cast<HANDLE>(static_cast<INT_PTR>(saveChatterBounds ? 1 : 0)));
 	SetPropW(hwnd, L"HababotAllowResize", reinterpret_cast<HANDLE>(static_cast<INT_PTR>(allowResize ? 1 : 0)));
 
 	if (GetPropW(hwnd, L"HababotOrigWndProc") == nullptr)
@@ -803,6 +804,7 @@ LRESULT CALLBACK Window::CustomViewportWndProc(HWND hwnd, UINT msg, WPARAM wPara
 		RemovePropW(hwnd, L"HababotOrigWndProc");
 		RemovePropW(hwnd, L"HababotHeaderBtnsW");
 		RemovePropW(hwnd, L"HababotSaveQueueBounds");
+		RemovePropW(hwnd, L"HababotSaveChatterBounds");
 		RemovePropW(hwnd, L"HababotAllowResize");
 		return origProc ? CallWindowProcW(origProc, hwnd, msg, wParam, lParam) : DefWindowProcW(hwnd, msg, wParam, lParam);
 	}
@@ -832,6 +834,19 @@ LRESULT CALLBACK Window::CustomViewportWndProc(HWND hwnd, UINT msg, WPARAM wPara
 				Config::data.window.queueWinW = rc.right - rc.left;
 				Config::data.window.queueWinH = rc.bottom - rc.top;
 				Config::data.window.hasSavedQueueBounds = true;
+				Config::Save();
+			}
+		}
+		else if (GetPropW(hwnd, L"HababotSaveChatterBounds") != nullptr)
+		{
+			RECT rc{};
+			if (GetWindowRect(hwnd, &rc))
+			{
+				Config::data.window.chatterWinX = rc.left;
+				Config::data.window.chatterWinY = rc.top;
+				Config::data.window.chatterWinW = rc.right - rc.left;
+				Config::data.window.chatterWinH = rc.bottom - rc.top;
+				Config::data.window.hasSavedChatterBounds = true;
 				Config::Save();
 			}
 		}

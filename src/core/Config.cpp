@@ -225,6 +225,18 @@ bool Config::Load()
 						data.window.queueAlwaysOnTop = SafeBool(w, "queueAlwaysOnTop", data.window.alwaysOnTop);
 						data.window.hasSavedQueueBounds = true;
 					}
+
+					data.window.showChatterList = SafeBool(w, "showChatterList", false);
+					data.window.chatterAlwaysOnTop = SafeBool(w, "chatterAlwaysOnTop", data.window.alwaysOnTop);
+					if (w.contains("chatterWinX") && w.contains("chatterWinY") &&
+						w.contains("chatterWinW") && w.contains("chatterWinH"))
+					{
+						data.window.chatterWinX = SafeInt(w, "chatterWinX", data.window.chatterWinX);
+						data.window.chatterWinY = SafeInt(w, "chatterWinY", data.window.chatterWinY);
+						data.window.chatterWinW = std::max(220, SafeInt(w, "chatterWinW", data.window.chatterWinW));
+						data.window.chatterWinH = std::max(200, SafeInt(w, "chatterWinH", data.window.chatterWinH));
+						data.window.hasSavedChatterBounds = true;
+					}
 				}
 
 				if (j.contains("oauth") && j["oauth"].is_object())
@@ -332,6 +344,16 @@ void Config::Save()
 			j["window"]["queueWinW"] = data.window.queueWinW;
 			j["window"]["queueWinH"] = data.window.queueWinH;
 			j["window"]["queueAlwaysOnTop"] = data.window.queueAlwaysOnTop;
+		}
+
+		j["window"]["showChatterList"] = data.window.showChatterList;
+		j["window"]["chatterAlwaysOnTop"] = data.window.chatterAlwaysOnTop;
+		if (data.window.hasSavedChatterBounds)
+		{
+			j["window"]["chatterWinX"] = data.window.chatterWinX;
+			j["window"]["chatterWinY"] = data.window.chatterWinY;
+			j["window"]["chatterWinW"] = data.window.chatterWinW;
+			j["window"]["chatterWinH"] = data.window.chatterWinH;
 		}
 	}
 

@@ -126,6 +126,15 @@ std::atomic<int> TwitchBot::earlyBirdCount{ 0 };
 std::mutex TwitchBot::earlyBirdMtx;
 std::array<EarlyBirdSlot, 3> TwitchBot::earlyBirdSlots{};
 
+std::mutex TwitchBot::chatterMtx;
+std::vector<ChatterEntry> TwitchBot::chatterList;
+std::unordered_map<std::string, ChatterRoleHint> TwitchBot::chatterRoleHints;
+int TwitchBot::chatterTotal = 0;
+std::atomic<bool> TwitchBot::chatterLoading{ false };
+bool TwitchBot::chatterNeedsReauth = false;
+std::string TwitchBot::chatterError;
+std::chrono::steady_clock::time_point TwitchBot::chatterLastFetch{};
+
 void TwitchBot::Initialize(asio::io_context& ioc_, asio::ssl::context& ctx_)
 {
 	ioc = &ioc_;
@@ -1013,6 +1022,182 @@ void TwitchBot::SyncEarlyBirdCount()
 			break;
 		}
 	}
+}
+
+void TwitchBot::RecordChatterRoleHint(const ChatMessage& msg)
+{
+	if (msg.userId.empty()) { return; }
+	std::lock_guard<std::mutex> lock(chatterMtx);
+	if (chatterRoleHints.size() > 4096) { chatterRoleHints.clear(); }
+	ChatterRoleHint& hint = chatterRoleHints[msg.userId];
+	hint.broadcaster = msg.broadcaster;
+	hint.mod = msg.mod;
+	hint.vip = msg.vip;
+	hint.subscriber = msg.subscriber;
+	if (!msg.colorHex.empty())
+	{
+		hint.colorHex = msg.colorHex;
+	}
+}
+
+ChatterListSnapshot TwitchBot::GetChatterListSnapshot()
+{
+	ChatterListSnapshot snap;
+	std::lock_guard<std::mutex> lock(chatterMtx);
+	snap.chatters = chatterList;
+	snap.roleHints = chatterRoleHints;
+	snap.total = chatterTotal;
+	snap.isLoading = chatterLoading.load();
+	snap.needsReauth = chatterNeedsReauth;
+	snap.errorMsg = chatterError;
+	return snap;
+}
+
+void TwitchBot::FetchChattersAsync(bool force)
+{
+	const auto now = std::chrono::steady_clock::now();
+	if (!force)
+	{
+		std::lock_guard<std::mutex> lock(chatterMtx);
+		if (chatterLastFetch.time_since_epoch().count() != 0 &&
+			(now - chatterLastFetch) < std::chrono::seconds(30))
+		{
+			return;
+		}
+	}
+
+	bool expected = false;
+	if (!chatterLoading.compare_exchange_strong(expected, true)) { return; }
+
+	TaskPool::Post([]() {
+		struct LoadingGuard
+		{
+			~LoadingGuard() { TwitchBot::chatterLoading.store(false); }
+		} guard;
+
+		if (TaskPool::IsShuttingDown()) { return; }
+
+		const std::string bid = OAuth::BroadcasterId();
+		const std::string token = OAuth::AccessToken();
+		const std::string cid = OAuth::ClientId();
+		if (bid.empty() || token.empty() || cid.empty())
+		{
+			std::lock_guard<std::mutex> lock(chatterMtx);
+			chatterError = "Connect your Twitch account to view chatters.";
+			chatterLastFetch = std::chrono::steady_clock::now();
+			return;
+		}
+
+		std::vector<ChatterEntry> fetched;
+		int totalCount = 0;
+		std::string cursor;
+		constexpr int MaxPages = 5;
+
+		for (int page = 0; page < MaxPages; ++page)
+		{
+			if (TaskPool::IsShuttingDown()) { return; }
+
+			cpr::Parameters params{
+				{ "broadcaster_id", bid },
+				{ "moderator_id", bid },
+				{ "first", "1000" }
+			};
+			if (!cursor.empty())
+			{
+				params.Add({ "after", cursor });
+			}
+
+			cpr::Response r = cpr::Get(
+				cpr::Url{ "https://api.twitch.tv/helix/chat/chatters" },
+				params,
+				cpr::Header{
+					{ "Authorization", "Bearer " + token },
+					{ "Client-Id", cid }
+				},
+				cpr::Timeout{ HelixHttpTimeoutMs }
+			);
+
+			if (r.status_code == 401 || r.status_code == 403)
+			{
+				std::lock_guard<std::mutex> lock(chatterMtx);
+				chatterNeedsReauth = true;
+				chatterError = "Missing permission (moderator:read:chatters). Reconnect Twitch to view the chatter list.";
+				chatterLastFetch = std::chrono::steady_clock::now();
+				return;
+			}
+
+			if (r.status_code != 200)
+			{
+				std::lock_guard<std::mutex> lock(chatterMtx);
+				chatterNeedsReauth = false;
+				chatterError = "Failed to fetch chatters (HTTP " + std::to_string(r.status_code) + ").";
+				chatterLastFetch = std::chrono::steady_clock::now();
+				return;
+			}
+
+			auto j = nlohmann::json::parse(r.text, nullptr, false);
+			if (j.is_discarded() || !j.is_object())
+			{
+				std::lock_guard<std::mutex> lock(chatterMtx);
+				chatterError = "Unexpected response from Twitch.";
+				chatterLastFetch = std::chrono::steady_clock::now();
+				return;
+			}
+
+			if (page == 0 && j.contains("total") && j["total"].is_number_integer())
+			{
+				totalCount = j["total"].get<int>();
+			}
+
+			if (j.contains("data") && j["data"].is_array())
+			{
+				for (const auto& entry : j["data"])
+				{
+					if (!entry.is_object()) { continue; }
+					ChatterEntry c;
+					c.userId = SafeJsonStr(entry, "user_id");
+					c.login = SafeJsonStr(entry, "user_login");
+					c.displayName = SafeJsonStr(entry, "user_name", c.login);
+					if (!c.displayName.empty())
+					{
+						fetched.push_back(std::move(c));
+					}
+				}
+			}
+
+			cursor.clear();
+			if (j.contains("pagination") && j["pagination"].is_object())
+			{
+				cursor = SafeJsonStr(j["pagination"], "cursor");
+			}
+			if (cursor.empty()) { break; }
+		}
+
+		std::sort(fetched.begin(), fetched.end(), [](const ChatterEntry& a, const ChatterEntry& b) {
+			const size_t minLen = std::min(a.displayName.size(), b.displayName.size());
+			for (size_t i = 0; i < minLen; ++i)
+			{
+				unsigned char ca = static_cast<unsigned char>(std::tolower(static_cast<unsigned char>(a.displayName[i])));
+				unsigned char cb = static_cast<unsigned char>(std::tolower(static_cast<unsigned char>(b.displayName[i])));
+				if (ca != cb) { return ca < cb; }
+			}
+			return a.displayName.size() < b.displayName.size();
+		});
+
+		if (totalCount < static_cast<int>(fetched.size()))
+		{
+			totalCount = static_cast<int>(fetched.size());
+		}
+
+		{
+			std::lock_guard<std::mutex> lock(chatterMtx);
+			chatterList = std::move(fetched);
+			chatterTotal = totalCount;
+			chatterNeedsReauth = false;
+			chatterError.clear();
+			chatterLastFetch = std::chrono::steady_clock::now();
+		}
+	});
 }
 
 void TwitchBot::FetchCheermotes()

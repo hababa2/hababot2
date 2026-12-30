@@ -105,6 +105,7 @@ bool OAuth::HasAllRequiredScopes(const nlohmann::json& validateJson)
 		"channel:read:vips",
 		"channel:manage:redemptions",
 		"moderation:read",
+		"moderator:read:chatters",
 		"moderator:read:followers",
 		"moderator:read:shoutouts",
 		"moderator:manage:banned_users",
@@ -148,6 +149,7 @@ std::string OAuth::GetOAuthUrl()
 		"channel:read:vips+"
 		"channel:manage:redemptions+"
 		"moderation:read+"
+		"moderator:read:chatters+"
 		"moderator:read:followers+"
 		"moderator:read:shoutouts+"
 		"moderator:manage:banned_users+"

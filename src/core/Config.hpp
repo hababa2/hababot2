@@ -27,6 +27,14 @@ struct WindowConfig
 	int queueWinH = 600;
 	bool queueAlwaysOnTop = true;
 	bool hasSavedQueueBounds = false;
+
+	bool showChatterList = false;
+	int chatterWinX = 100;
+	int chatterWinY = 100;
+	int chatterWinW = 300;
+	int chatterWinH = 520;
+	bool chatterAlwaysOnTop = true;
+	bool hasSavedChatterBounds = false;
 };
 
 struct EarlyBirdStats

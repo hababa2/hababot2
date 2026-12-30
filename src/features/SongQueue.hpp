@@ -1,5 +1,7 @@
 #pragma once
 
+#include "core/Config.hpp"
+
 #include <chrono>
 #include <cstdint>
 #include <deque>
@@ -46,6 +48,9 @@ public:
 
 	static size_t QueueSize();
 	static bool RequestsEnabled();
+	static RequestPermission GetRequestPermission();
+	static bool HasWebRequestPermission(const std::string& userId, const std::string& requesterName, RequestPermission required);
+	static bool IsUserFollower(const std::string& userId);
 
 private:
 	static const char* DetectImageMime(const uint8_t* data, size_t size);

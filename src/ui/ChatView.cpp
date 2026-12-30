@@ -379,7 +379,7 @@ void TwitchBot::Render()
 		isRunning.store(false);
 	}
 
-	if (!isRunning.load() || (!Config::showSettings && ImGui::IsKeyPressed(ImGuiKey_Escape))) { Window::Close(); }
+	if (!isRunning.load()) { Window::Close(); }
 
 	ImGui::PopStyleColor(2);
 	ImGui::PopStyleVar(2);
@@ -417,7 +417,12 @@ void TwitchBot::Render()
 			ImGui::Separator();
 		}
 
-		if (!Config::data.window.detachQueueWindow)
+		if (Config::data.showEarlyBirdBar)
+		{
+			RenderEarlyBirdBar();
+		}
+
+		if (Config::data.queue.queueVisible && !Config::data.window.detachQueueWindow)
 		{
 			constexpr float splitterWidth = 6.0f;
 			constexpr float minChatWidth = 240.0f;
@@ -482,13 +487,151 @@ void TwitchBot::Render()
 	{
 		Config::RenderSettingsWindow();
 		PatchNotes::Render();
-		if (Config::data.window.detachQueueWindow)
+		if (Config::data.window.detachQueueWindow && Config::data.queue.queueVisible)
 		{
 			RenderQueueWindow();
 		}
 	}
 
 	ImGui::Render();
+}
+
+void TwitchBot::RenderEarlyBirdBar()
+{
+	const ThemeData& t = Theme::Current();
+	const float dpi = ImGui::GetMainViewport()->DpiScale;
+	const std::array<EarlyBirdSlot, 3> slots = GetEarlyBirdSlots();
+
+	int remaining = 0;
+	int nextOpenIdx = -1;
+	for (int i = 0; i < 3; ++i)
+	{
+		if (!slots[static_cast<size_t>(i)].claimed)
+		{
+			++remaining;
+			if (nextOpenIdx == -1) { nextOpenIdx = i; }
+		}
+	}
+
+	const float rowH = 26.0f * dpi;
+	const float gap = 5.0f * dpi;
+	const float radius = 4.0f * dpi;
+	const float pulse = 0.5f + 0.5f * std::sin(static_cast<float>(ImGui::GetTime()) * 3.2f);
+	ImDrawList* dl = ImGui::GetWindowDrawList();
+
+	ImGui::PushFont(headerFont);
+	const ImVec2 labelSize = ImGui::CalcTextSize("Early Birds");
+	const float dotR = 3.0f * dpi;
+	const float dotPad = (remaining > 0) ? (dotR * 2.0f + 5.0f * dpi) : 0.0f;
+	const float headerW = dotPad + labelSize.x;
+
+	const ImVec2 rowStart = ImGui::GetCursorScreenPos();
+	if (remaining > 0)
+	{
+		ImVec4 dotCol = t.earlyBird1st.accent;
+		dotCol.w = 0.5f + 0.5f * pulse;
+		dl->AddCircleFilled(ImVec2(rowStart.x + dotR, rowStart.y + rowH * 0.5f), dotR, ImGui::ColorConvertFloat4ToU32(dotCol));
+	}
+
+	dl->AddText(
+		ImVec2(rowStart.x + dotPad, rowStart.y + (rowH - labelSize.y) * 0.5f),
+		ImGui::ColorConvertFloat4ToU32(remaining > 0 ? t.accent : t.textMuted),
+		"Early Birds"
+	);
+	ImGui::Dummy(ImVec2(headerW, rowH));
+	if (ImGui::IsItemHovered())
+	{
+		if (remaining > 0)
+		{
+			ImGui::SetTooltip("%d Early Bird%s left to claim!", remaining, remaining == 1 ? "" : "s");
+		}
+		else
+		{
+			ImGui::SetTooltip("All 3 Early Birds claimed this stream");
+		}
+	}
+	ImGui::PopFont();
+
+	ImGui::SameLine(0.0f, 8.0f * dpi);
+
+	const float slotsAvailW = ImGui::GetContentRegionAvail().x;
+	const float cardW = std::max(54.0f * dpi, (slotsAvailW - gap * 2.0f) / 3.0f);
+
+	static constexpr const char* placeLabels[3] = { "1st", "2nd", "3rd" };
+	const CardColors* medalColors[3] = { &t.earlyBird1st, &t.earlyBird2nd, &t.earlyBird3rd };
+
+	for (int i = 0; i < 3; ++i)
+	{
+		if (i > 0) { ImGui::SameLine(0.0f, gap); }
+
+		const EarlyBirdSlot& slot = slots[static_cast<size_t>(i)];
+		const CardColors& medal = *medalColors[i];
+
+		ImVec2 pMin = ImGui::GetCursorScreenPos();
+		ImVec2 pMax(pMin.x + cardW, pMin.y + rowH);
+
+		if (slot.claimed)
+		{
+			dl->AddRectFilled(pMin, pMax, ImGui::ColorConvertFloat4ToU32(medal.background), radius);
+			ImVec4 borderCol = medal.accent;
+			borderCol.w = 0.75f;
+			dl->AddRect(pMin, pMax, ImGui::ColorConvertFloat4ToU32(borderCol), radius, 0, 1.0f);
+			dl->AddRectFilled(
+				ImVec2(pMin.x + 1.0f, pMin.y + 3.0f * dpi),
+				ImVec2(pMin.x + 3.5f * dpi, pMax.y - 3.0f * dpi),
+				ImGui::ColorConvertFloat4ToU32(medal.accent),
+				1.0f * dpi
+			);
+		}
+		else
+		{
+			ImVec4 bgCol = t.surface;
+			bgCol.w = 0.50f;
+			dl->AddRectFilled(pMin, pMax, ImGui::ColorConvertFloat4ToU32(bgCol), radius);
+			ImVec4 borderCol = medal.accent;
+			borderCol.w = (i == nextOpenIdx) ? (0.45f + 0.45f * pulse) : 0.28f;
+			dl->AddRect(pMin, pMax, ImGui::ColorConvertFloat4ToU32(borderCol), radius, 0, (i == nextOpenIdx) ? 1.5f : 1.0f);
+		}
+
+		ImGui::PushClipRect(pMin, pMax, true);
+
+		const float padX = (slot.claimed ? 7.0f : 6.0f) * dpi;
+		ImGui::PushFont(headerFont);
+		ImVec2 placeSize = ImGui::CalcTextSize(placeLabels[i]);
+		const float placeY = pMin.y + (rowH - placeSize.y) * 0.5f;
+		ImVec4 placeCol = medal.header;
+		if (!slot.claimed) { placeCol.w = (i == nextOpenIdx) ? 0.95f : 0.60f; }
+		dl->AddText(ImVec2(pMin.x + padX, placeY), ImGui::ColorConvertFloat4ToU32(placeCol), placeLabels[i]);
+
+		const float textX = pMin.x + padX + placeSize.x + 5.0f * dpi;
+		const std::string& labelStr = slot.claimed ? slot.displayName : std::string("Open");
+		ImVec2 textSize = ImGui::CalcTextSize(labelStr.c_str());
+		const float labelY = pMin.y + (rowH - textSize.y) * 0.5f;
+		ImVec4 labelCol = slot.claimed ? t.text : t.textMuted;
+		if (!slot.claimed) { labelCol.w = (i == nextOpenIdx) ? 0.90f : 0.60f; }
+		dl->AddText(ImVec2(textX, labelY), ImGui::ColorConvertFloat4ToU32(labelCol), labelStr.c_str());
+		ImGui::PopFont();
+
+		ImGui::PopClipRect();
+
+		ImGui::Dummy(ImVec2(cardW, rowH));
+		if (slot.claimed && ImGui::IsItemHovered())
+		{
+			ImGui::PushFont(headerFont);
+			if (slot.timesCount > 0)
+			{
+				ImGui::SetTooltip("%s — %s Early Bird (%d time%s)",
+					slot.displayName.c_str(), placeLabels[i], slot.timesCount, slot.timesCount == 1 ? "" : "s");
+			}
+			else
+			{
+				ImGui::SetTooltip("%s — %s Early Bird", slot.displayName.c_str(), placeLabels[i]);
+			}
+			ImGui::PopFont();
+		}
+	}
+
+	ImGui::Separator();
 }
 
 void TwitchBot::RenderChat()

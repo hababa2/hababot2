@@ -9,6 +9,7 @@
 #include "boost/beast.hpp"
 #include "boost/beast/ssl.hpp"
 
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <deque>
@@ -202,6 +203,13 @@ struct SharedChannelInfo
 	std::string avatarUrl;
 };
 
+struct EarlyBirdSlot
+{
+	bool claimed = false;
+	std::string displayName;
+	int timesCount = 0;
+};
+
 struct TwitchTokens;
 
 class TwitchBot
@@ -223,6 +231,11 @@ public:
 	static void ResetHypeTrain();
 	static HypeTrainState GetHypeTrainSnapshot();
 
+	static void RecordEarlyBirdClaim(int placeNum, const std::string& displayName, int timesCount);
+	static std::array<EarlyBirdSlot, 3> GetEarlyBirdSlots();
+	static void ResetEarlyBirdSlots();
+	static void BroadcastEarlyBird();
+
 	static void BanUser(const std::string& targetUserId, int durationSeconds = 0, const std::string& reason = "Spam bot");
 	static void DeleteChatMessage(const std::string& messageId);
 
@@ -241,6 +254,7 @@ private:
 	static ImFont* LoadFontWithFallbacks(ImGuiIO& io, int resourceId, float sizePx);
 
 	static void RenderChat();
+	static void RenderEarlyBirdBar();
 	static void RenderQueueWindow();
 	static void DrawUsername(const ChatMessage& msg);
 	static void DrawMessage(const ChatMessage& msg);
@@ -306,6 +320,8 @@ private:
 	static std::unordered_set<std::string> sharedChannelPending;
 
 	static std::atomic<int> earlyBirdCount;
+	static std::mutex earlyBirdMtx;
+	static std::array<EarlyBirdSlot, 3> earlyBirdSlots;
 
 	friend class Events;
 	friend class SongQueue;

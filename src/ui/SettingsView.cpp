@@ -423,6 +423,12 @@ void Config::RenderSettingsWindow()
 					Save();
 				}
 
+				if (ImGui::Checkbox("Show Early Bird Bar", &data.showEarlyBirdBar))
+				{
+					data.hasSavedEarlyBirdBar = true;
+					Save();
+				}
+
 				float opacityPct = data.window.backgroundOpacity * 100.0f;
 				ImGui::SetNextItemWidth(220.0f);
 				if (ImGui::SliderFloat("Background Opacity", &opacityPct, 0.0f, 100.0f, "%.0f%%"))
@@ -450,6 +456,17 @@ void Config::RenderSettingsWindow()
 
 				if (ImGui::Checkbox("Show Queue", &Config::data.queue.queueVisible))
 				{
+					SongQueue::BroadcastState();
+				}
+
+				static constexpr const char* reqPermLabels[] = {
+					"Everyone", "Followers", "Subscribers", "VIPs", "Moderators", "Broadcaster Only"
+				};
+				int reqPermIdx = static_cast<int>(data.queue.requestPermission);
+				ImGui::SetNextItemWidth(220.0f);
+				if (ImGui::Combo("Who Can Request", &reqPermIdx, reqPermLabels, IM_ARRAYSIZE(reqPermLabels)))
+				{
+					data.queue.requestPermission = static_cast<RequestPermission>(reqPermIdx);
 					SongQueue::BroadcastState();
 				}
 
@@ -508,6 +525,7 @@ void Config::RenderSettingsWindow()
 					const std::string base = "https://songs.hababot2.com/" + channel;
 					RenderCopyUrlRow("obs_np", "Now Playing Overlay", base + "/now-playing", "(Recommended: 500x140)");
 					RenderCopyUrlRow("obs_queue", "Song Queue Overlay", base + "/queue", "(Recommended: 400x450)");
+					RenderCopyUrlRow("obs_eb", "Early Bird Overlay", base + "/early-bird", "(Recommended: 520x48)");
 				}
 
 				ImGui::Spacing();
@@ -550,6 +568,12 @@ void Config::RenderSettingsWindow()
 						std::string url = "https://dashboard.twitch.tv/u/" + channel + "/viewer-rewards/channel-points/rewards";
 						Window::OpenUrl(url);
 					}
+				}
+
+				ImGui::SameLine();
+				if (ImGui::Button("Reset Early Birds"))
+				{
+					TwitchBot::ResetEarlyBirdSlots();
 				}
 
 				std::string createStatus = OAuth::GetEarlyBirdCreateStatus();

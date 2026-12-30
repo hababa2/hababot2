@@ -102,7 +102,9 @@ bool OAuth::HasAllRequiredScopes(const nlohmann::json& validateJson)
 		"channel:read:hype_train",
 		"channel:read:redemptions",
 		"channel:read:subscriptions",
+		"channel:read:vips",
 		"channel:manage:redemptions",
+		"moderation:read",
 		"moderator:read:followers",
 		"moderator:read:shoutouts",
 		"moderator:manage:banned_users",
@@ -143,7 +145,9 @@ std::string OAuth::GetOAuthUrl()
 		"channel:read:hype_train+"
 		"channel:read:redemptions+"
 		"channel:read:subscriptions+"
+		"channel:read:vips+"
 		"channel:manage:redemptions+"
+		"moderation:read+"
 		"moderator:read:followers+"
 		"moderator:read:shoutouts+"
 		"moderator:manage:banned_users+"
@@ -614,10 +618,22 @@ void OAuth::CreateEarlyBirdRewardAsync(int cost)
 
 		if (r.status_code == 200)
 		{
+			{
+				std::lock_guard<std::mutex> lock(Config::mtx);
+				Config::data.showEarlyBirdBar = true;
+				Config::data.hasSavedEarlyBirdBar = true;
+			}
+			Config::Save();
 			SetEarlyBirdStatus(RewardCreateState::Success, "Created \"Early Bird\" reward on Twitch!");
 		}
 		else if (r.status_code == 400 && r.text.find("DUPLICATE_REWARD") != std::string::npos)
 		{
+			{
+				std::lock_guard<std::mutex> lock(Config::mtx);
+				Config::data.showEarlyBirdBar = true;
+				Config::data.hasSavedEarlyBirdBar = true;
+			}
+			Config::Save();
 			SetEarlyBirdStatus(RewardCreateState::Success, "An \"Early Bird\" reward already exists on your channel.");
 		}
 		else if (r.status_code == 401)

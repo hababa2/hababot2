@@ -88,6 +88,42 @@ namespace
 	}
 }
 
+const char* RequestPermissionToString(RequestPermission perm)
+{
+	switch (perm)
+	{
+	case RequestPermission::Follower:    return "follower";
+	case RequestPermission::Subscriber:  return "subscriber";
+	case RequestPermission::VIP:         return "vip";
+	case RequestPermission::Moderator:   return "moderator";
+	case RequestPermission::Broadcaster: return "broadcaster";
+	default:                             return "everyone";
+	}
+}
+
+RequestPermission StringToRequestPermission(std::string_view str)
+{
+	if (str == "follower")    { return RequestPermission::Follower; }
+	if (str == "subscriber")  { return RequestPermission::Subscriber; }
+	if (str == "vip")         { return RequestPermission::VIP; }
+	if (str == "moderator")   { return RequestPermission::Moderator; }
+	if (str == "broadcaster") { return RequestPermission::Broadcaster; }
+	return RequestPermission::Everyone;
+}
+
+const char* RequestPermissionLabel(RequestPermission perm)
+{
+	switch (perm)
+	{
+	case RequestPermission::Follower:    return "Followers";
+	case RequestPermission::Subscriber:  return "Subscribers";
+	case RequestPermission::VIP:         return "VIPs";
+	case RequestPermission::Moderator:   return "Moderators";
+	case RequestPermission::Broadcaster: return "Broadcaster";
+	default:                             return "Everyone";
+	}
+}
+
 ConfigSettings Config::data{};
 
 bool Config::showSettings = false;
@@ -215,6 +251,7 @@ bool Config::Load()
 					const auto& q = j["queue"];
 					data.queue.requestsEnabled = SafeBool(q, "requests_enabled", true);
 					data.queue.queueVisible = SafeBool(q, "queue_visible", true);
+					data.queue.requestPermission = StringToRequestPermission(SafeStr(q, "requestPermission", "everyone"));
 					data.queue.maxRequestsPerUser = std::max(0, SafeInt(q, "maxRequestsPerUser", 2));
 					data.queue.maxSongLengthSec = std::max(0, SafeInt(q, "maxSongLengthSec", 0));
 					data.queue.items.clear();
@@ -237,6 +274,11 @@ bool Config::Load()
 
 				data.themeName = SafeStr(j, "theme", "Wisteria");
 				data.showChatGifs = SafeBool(j, "showChatGifs", true);
+				if (j.contains("showEarlyBirdBar") && j["showEarlyBirdBar"].is_boolean())
+				{
+					data.showEarlyBirdBar = j["showEarlyBirdBar"].get<bool>();
+					data.hasSavedEarlyBirdBar = true;
+				}
 			}
 			catch (const std::exception& e)
 			{
@@ -323,6 +365,7 @@ void Config::Save()
 	j["queue"] = {
 		{ "requests_enabled", data.queue.requestsEnabled },
 		{ "queue_visible", data.queue.queueVisible },
+		{ "requestPermission", RequestPermissionToString(data.queue.requestPermission) },
 		{ "maxRequestsPerUser", data.queue.maxRequestsPerUser },
 		{ "maxSongLengthSec", data.queue.maxSongLengthSec },
 		{ "items", std::move(queueItems) }
@@ -330,6 +373,10 @@ void Config::Save()
 
 	j["theme"] = data.themeName;
 	j["showChatGifs"] = data.showChatGifs;
+	if (data.hasSavedEarlyBirdBar)
+	{
+		j["showEarlyBirdBar"] = data.showEarlyBirdBar;
+	}
 
 	std::filesystem::path targetPath(filepath);
 	std::filesystem::path tmpPath = targetPath;

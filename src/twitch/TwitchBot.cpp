@@ -123,6 +123,8 @@ std::unordered_map<std::string, SharedChannelInfo> TwitchBot::sharedChannels;
 std::unordered_set<std::string> TwitchBot::sharedChannelPending;
 
 std::atomic<int> TwitchBot::earlyBirdCount{ 0 };
+std::mutex TwitchBot::earlyBirdMtx;
+std::array<EarlyBirdSlot, 3> TwitchBot::earlyBirdSlots{};
 
 void TwitchBot::Initialize(asio::io_context& ioc_, asio::ssl::context& ctx_)
 {
@@ -488,6 +490,7 @@ asio::awaitable<void> TwitchBot::ConnectToRelay()
 			SongQueue::BroadcastState();
 			SongQueue::BroadcastQueue();
 			SongQueue::BroadcastNowPlaying();
+			BroadcastEarlyBird();
 
 			beast::flat_buffer buffer;
 			while (isRunning.load())
@@ -517,17 +520,20 @@ asio::awaitable<void> TwitchBot::ConnectToRelay()
 						SongQueue::BroadcastState();
 						SongQueue::BroadcastQueue();
 						SongQueue::BroadcastNowPlaying();
+						BroadcastEarlyBird();
 					}
 					else if (action == "request_song")
 					{
 						bool requestsEnabled = true;
 						int limit = 0;
 						int maxLengthSec = 0;
+						RequestPermission reqPerm = RequestPermission::Everyone;
 						{
 							std::lock_guard<std::mutex> lock(Config::mtx);
 							requestsEnabled = Config::data.queue.requestsEnabled;
 							limit = Config::data.queue.maxRequestsPerUser;
 							maxLengthSec = Config::data.queue.maxSongLengthSec;
+							reqPerm = Config::data.queue.requestPermission;
 						}
 
 						if (!requestsEnabled)
@@ -538,79 +544,103 @@ asio::awaitable<void> TwitchBot::ConnectToRelay()
 
 						std::string query = SanitizeIrcPayload(SafeJsonStr(j, "query"));
 						std::string requester = SanitizeIrcPayload(SafeJsonStr(j, "requester", "Anonymous"));
+						std::string userId = SanitizeIrcPayload(SafeJsonStr(j, "user_id"));
 						int64_t lengthMs = (j.contains("length") && j["length"].is_number_integer())
 							? j["length"].get<int64_t>() : 0;
 
 						if (query.empty()) { continue; }
 
-						bool isDuplicate = false;
-						bool limitReached = false;
-						bool tooLong = false;
-						size_t queuePos = 0;
+						auto processWebRequest = [query, requester, lengthMs, limit, maxLengthSec]() {
+							bool isDuplicate = false;
+							bool limitReached = false;
+							bool tooLong = false;
+							size_t queuePos = 0;
 
-						{
-							std::lock_guard<std::mutex> lock(SongQueue::mtx);
-							int activeRequests = 0;
-
-							for (const auto& existing : SongQueue::songQueue)
 							{
-								if (existing.requester == requester && requester != "Anonymous")
+								std::lock_guard<std::mutex> lock(SongQueue::mtx);
+								int activeRequests = 0;
+
+								for (const auto& existing : SongQueue::songQueue)
 								{
-									++activeRequests;
+									if (existing.requester == requester && requester != "Anonymous")
+									{
+										++activeRequests;
+									}
+									if (Formatting::EqualsIgnoreCaseAscii(existing.request, query))
+									{
+										isDuplicate = true;
+									}
 								}
-								if (Formatting::EqualsIgnoreCaseAscii(existing.request, query))
+
+								if (limit > 0 && activeRequests >= limit)
 								{
-									isDuplicate = true;
+									limitReached = true;
+								}
+								else if (maxLengthSec > 0 && lengthMs / 1000 > static_cast<int64_t>(maxLengthSec))
+								{
+									tooLong = true;
+								}
+								else if (!isDuplicate)
+								{
+									SongQueue::songQueue.push_back(SongRequest{ query, requester, lengthMs });
+									queuePos = SongQueue::songQueue.size();
 								}
 							}
 
-							if (limit > 0 && activeRequests >= limit)
+							if (limitReached)
 							{
-								limitReached = true;
+								std::string unit = (limit == 1) ? "song" : "songs";
+								SendToRelay(nlohmann::json{
+									{ "action", "request_failed" },
+									{ "requester", requester },
+									{ "error", "You already have " + std::to_string(limit) + " " + unit + " in the queue!" }
+									}.dump());
 							}
-							else if (maxLengthSec > 0 && lengthMs / 1000 > static_cast<int64_t>(maxLengthSec))
+							else if (tooLong)
 							{
-								tooLong = true;
+								std::string limitStr = Formatting::FormatDuration(static_cast<int64_t>(maxLengthSec) * 1000);
+								std::string songStr = Formatting::FormatDuration(lengthMs);
+								SendToRelay(nlohmann::json{
+									{ "action", "request_failed" },
+									{ "requester", requester },
+									{ "error", "That song is too long (" + songStr + "). Max allowed length is " + limitStr + "." }
+									}.dump());
 							}
-							else if (!isDuplicate)
+							else if (isDuplicate)
 							{
-								SongQueue::songQueue.push_back(SongRequest{ query, requester, lengthMs });
-								queuePos = SongQueue::songQueue.size();
+								SendToRelay(nlohmann::json{
+									{ "action", "request_failed" },
+									{ "requester", requester },
+									{ "error", "Song is already in the queue!" }
+									}.dump());
 							}
-						}
+							else
+							{
+								SongQueue::SaveToConfig();
+								SendMessage("Added \"" + query + "\" to the queue (#" + std::to_string(queuePos) + ") requested by " + requester + "!");
+								SongQueue::BroadcastQueue();
+							}
+						};
 
-						if (limitReached)
+						if (reqPerm == RequestPermission::Everyone)
 						{
-							std::string unit = (limit == 1) ? "song" : "songs";
-							SendToRelay(nlohmann::json{
-								{ "action", "request_failed" },
-								{ "requester", requester },
-								{ "error", "You already have " + std::to_string(limit) + " " + unit + " in the queue!" }
-								}.dump());
-						}
-						else if (tooLong)
-						{
-							std::string limitStr = Formatting::FormatDuration(static_cast<int64_t>(maxLengthSec) * 1000);
-							std::string songStr = Formatting::FormatDuration(lengthMs);
-							SendToRelay(nlohmann::json{
-								{ "action", "request_failed" },
-								{ "requester", requester },
-								{ "error", "That song is too long (" + songStr + "). Max allowed length is " + limitStr + "." }
-								}.dump());
-						}
-						else if (isDuplicate)
-						{
-							SendToRelay(nlohmann::json{
-								{ "action", "request_failed" },
-								{ "requester", requester },
-								{ "error", "Song is already in the queue!" }
-								}.dump());
+							processWebRequest();
 						}
 						else
 						{
-							SongQueue::SaveToConfig();
-							SendMessage("Added \"" + query + "\" to the queue (#" + std::to_string(queuePos) + ") requested by " + requester + "!");
-							SongQueue::BroadcastQueue();
+							TaskPool::Post([userId = std::move(userId), requester, reqPerm, processWebRequest = std::move(processWebRequest)]() {
+								if (TaskPool::IsShuttingDown()) { return; }
+								if (!SongQueue::HasWebRequestPermission(userId, requester, reqPerm))
+								{
+									SendToRelay(nlohmann::json{
+										{ "action", "request_failed" },
+										{ "requester", requester },
+										{ "error", "Song requests are currently restricted to " + std::string(RequestPermissionLabel(reqPerm)) + " only!" }
+										}.dump());
+									return;
+								}
+								processWebRequest();
+							});
 						}
 					}
 				}
@@ -821,6 +851,55 @@ void TwitchBot::DeleteChatMessage(const std::string& messageId)
 	});
 }
 
+void TwitchBot::RecordEarlyBirdClaim(int placeNum, const std::string& displayName, int timesCount)
+{
+	if (placeNum < 1 || placeNum > 3) { return; }
+	{
+		std::lock_guard<std::mutex> lock(earlyBirdMtx);
+		EarlyBirdSlot& slot = earlyBirdSlots[static_cast<size_t>(placeNum - 1)];
+		slot.claimed = true;
+		slot.displayName = displayName;
+		slot.timesCount = timesCount;
+	}
+	BroadcastEarlyBird();
+}
+
+std::array<EarlyBirdSlot, 3> TwitchBot::GetEarlyBirdSlots()
+{
+	std::lock_guard<std::mutex> lock(earlyBirdMtx);
+	return earlyBirdSlots;
+}
+
+void TwitchBot::ResetEarlyBirdSlots()
+{
+	earlyBirdCount.store(0);
+	{
+		std::lock_guard<std::mutex> lock(earlyBirdMtx);
+		earlyBirdSlots = {};
+	}
+	BroadcastEarlyBird();
+}
+
+void TwitchBot::BroadcastEarlyBird()
+{
+	std::array<EarlyBirdSlot, 3> snapshot = GetEarlyBirdSlots();
+	nlohmann::json arr = nlohmann::json::array();
+	for (const auto& slot : snapshot)
+	{
+		arr.push_back({
+			{ "claimed", slot.claimed },
+			{ "name", slot.displayName },
+			{ "count", slot.timesCount }
+		});
+	}
+
+	nlohmann::json payload = {
+		{ "action", "early_bird_update" },
+		{ "slots", std::move(arr) }
+	};
+	SendToRelay(payload.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace));
+}
+
 void TwitchBot::SyncEarlyBirdCount()
 {
 	const std::string bid = OAuth::BroadcasterId();
@@ -853,17 +932,84 @@ void TwitchBot::SyncEarlyBirdCount()
 
 		if (title == "early bird")
 		{
+			bool shouldSaveVis = false;
+			{
+				std::lock_guard<std::mutex> lock(Config::mtx);
+				if (!Config::data.hasSavedEarlyBirdBar)
+				{
+					Config::data.showEarlyBirdBar = true;
+					Config::data.hasSavedEarlyBirdBar = true;
+					shouldSaveVis = true;
+				}
+			}
+			if (shouldSaveVis) { Config::Save(); }
+
+			int count = 0;
 			if (reward.contains("redemptions_redeemed_current_stream") &&
 				reward["redemptions_redeemed_current_stream"].is_number_integer())
 			{
-				int count = reward["redemptions_redeemed_current_stream"].get<int>();
-				earlyBirdCount.store(count);
-				std::cout << "[EarlyBird] Synced current stream redemptions: " << count << "\n";
+				count = std::max(0, reward["redemptions_redeemed_current_stream"].get<int>());
 			}
-			else
+
+			earlyBirdCount.store(count);
+			std::cout << "[EarlyBird] Synced current stream redemptions: " << count << "\n";
+
+			std::vector<std::string> syncedNames;
+			const std::string rewardId = SafeJsonStr(reward, "id");
+			if (count > 0 && !rewardId.empty())
 			{
-				earlyBirdCount.store(0);
+				cpr::Response rr = cpr::Get(
+					cpr::Url{ "https://api.twitch.tv/helix/channel_points/custom_rewards/redemptions" },
+					cpr::Parameters{
+						{ "broadcaster_id", bid },
+						{ "reward_id", rewardId },
+						{ "status", "UNFULFILLED" },
+						{ "sort", "OLDEST" },
+						{ "first", "3" }
+					},
+					cpr::Header{
+						{ "Authorization", "Bearer " + token },
+						{ "Client-Id", cid }
+					},
+					cpr::Timeout{ HelixHttpTimeoutMs }
+				);
+
+				if (rr.status_code == 200)
+				{
+					auto rj = nlohmann::json::parse(rr.text, nullptr, false);
+					if (!rj.is_discarded() && rj.is_object() && rj.contains("data") && rj["data"].is_array())
+					{
+						for (const auto& red : rj["data"])
+						{
+							if (red.is_object())
+							{
+								std::string name = SafeJsonStr(red, "user_name");
+								if (!name.empty()) { syncedNames.push_back(std::move(name)); }
+							}
+						}
+					}
+				}
 			}
+
+			{
+				std::lock_guard<std::mutex> lock(earlyBirdMtx);
+				for (size_t i = 0; i < 3; ++i)
+				{
+					if (static_cast<int>(i) < count)
+					{
+						earlyBirdSlots[i].claimed = true;
+						if (earlyBirdSlots[i].displayName.empty())
+						{
+							earlyBirdSlots[i].displayName = (i < syncedNames.size()) ? syncedNames[i] : "Claimed";
+						}
+					}
+					else
+					{
+						earlyBirdSlots[i] = {};
+					}
+				}
+			}
+			BroadcastEarlyBird();
 			break;
 		}
 	}

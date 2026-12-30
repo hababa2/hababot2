@@ -349,6 +349,7 @@ void Events::ParseMessage(const std::string& rawJson)
 						alertMsg.text = alertMsg.displayName + " is the " + placement + " early bird to the stream! They've been " + count;
 						alertMsg.segments.push_back(TextSegment{ alertMsg.text });
 
+						TwitchBot::RecordEarlyBirdClaim(placeNum, alertMsg.displayName, timesCount);
 						TwitchBot::SendAlert(alertMsg);
 						Config::Save();
 						return;

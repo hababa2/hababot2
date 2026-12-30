@@ -6,10 +6,12 @@
 #include "features/SngReader.hpp"
 #include "features/SongLibrary.hpp"
 #include "media/TextureLoader.hpp"
+#include "net/OAuth.hpp"
 #include "twitch/TwitchBot.hpp"
 #include "ui/Theme.hpp"
 #include "ui/Window.hpp"
 
+#include "cpr/cpr.h"
 #include "imgui.h"
 #include "json.hpp"
 
@@ -21,6 +23,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <unordered_map>
 
 #define WIN32_LEAN_AND_MEAN
 #include <Windows.h>
@@ -436,16 +439,19 @@ void SongQueue::BroadcastState()
 {
 	bool reqEnabled = true;
 	bool queueVis = true;
+	RequestPermission reqPerm = RequestPermission::Everyone;
 	{
 		std::lock_guard<std::mutex> lock(Config::mtx);
 		reqEnabled = Config::data.queue.requestsEnabled;
 		queueVis = Config::data.queue.queueVisible;
+		reqPerm = Config::data.queue.requestPermission;
 	}
 
 	nlohmann::json statePayload = {
 		{ "action", "queue_state" },
 		{ "requests_enabled", reqEnabled },
-		{ "queue_visible", queueVis }
+		{ "queue_visible", queueVis },
+		{ "request_permission", RequestPermissionToString(reqPerm) }
 	};
 	TwitchBot::SendToRelay(statePayload.dump());
 	SaveToConfig();
@@ -486,7 +492,16 @@ void SongQueue::BroadcastTheme()
 		{ "accent", ImVec4ToCssRgba(t.accent) },
 		{ "surface", ImVec4ToCssRgba(t.surface) },
 		{ "border", ImVec4ToCssRgba(t.border) },
-		{ "defaultAlbumArt", defaultAlbumArtDataUri }
+		{ "defaultAlbumArt", defaultAlbumArtDataUri },
+		{ "earlyBird1stHeader", ImVec4ToCssRgba(t.earlyBird1st.header) },
+		{ "earlyBird1stBg", ImVec4ToCssRgba(t.earlyBird1st.background) },
+		{ "earlyBird1stAccent", ImVec4ToCssRgba(t.earlyBird1st.accent) },
+		{ "earlyBird2ndHeader", ImVec4ToCssRgba(t.earlyBird2nd.header) },
+		{ "earlyBird2ndBg", ImVec4ToCssRgba(t.earlyBird2nd.background) },
+		{ "earlyBird2ndAccent", ImVec4ToCssRgba(t.earlyBird2nd.accent) },
+		{ "earlyBird3rdHeader", ImVec4ToCssRgba(t.earlyBird3rd.header) },
+		{ "earlyBird3rdBg", ImVec4ToCssRgba(t.earlyBird3rd.background) },
+		{ "earlyBird3rdAccent", ImVec4ToCssRgba(t.earlyBird3rd.accent) }
 	};
 	TwitchBot::SendToRelay(payload.dump());
 }
@@ -604,6 +619,162 @@ bool SongQueue::RequestsEnabled()
 {
 	std::lock_guard<std::mutex> lock(Config::mtx);
 	return Config::data.queue.requestsEnabled;
+}
+
+RequestPermission SongQueue::GetRequestPermission()
+{
+	std::lock_guard<std::mutex> lock(Config::mtx);
+	return Config::data.queue.requestPermission;
+}
+
+namespace
+{
+	struct RoleCacheEntry
+	{
+		bool value = false;
+		std::chrono::steady_clock::time_point expiresAt{};
+	};
+
+	std::mutex roleCacheMtx;
+	std::unordered_map<std::string, RoleCacheEntry> roleCache;
+	std::unordered_map<std::string, std::string> loginToIdCache;
+
+	bool QueryHelixUserRole(const char* cachePrefix, const char* endpoint, const std::string& userId)
+	{
+		if (userId.empty()) { return false; }
+
+		const std::string broadcasterId = OAuth::BroadcasterId();
+		const std::string token = OAuth::AccessToken();
+		const std::string clientId = OAuth::ClientId();
+		if (broadcasterId.empty() || token.empty() || clientId.empty()) { return false; }
+
+		if (userId == broadcasterId) { return true; }
+
+		const std::string cacheKey = std::string(cachePrefix) + ":" + broadcasterId + ":" + userId;
+		const auto now = std::chrono::steady_clock::now();
+		{
+			std::lock_guard<std::mutex> lock(roleCacheMtx);
+			auto it = roleCache.find(cacheKey);
+			if (it != roleCache.end() && now < it->second.expiresAt)
+			{
+				return it->second.value;
+			}
+		}
+
+		cpr::Response r = cpr::Get(
+			cpr::Url{ endpoint },
+			cpr::Parameters{
+				{ "broadcaster_id", broadcasterId },
+				{ "user_id", userId }
+			},
+			cpr::Header{
+				{ "Authorization", "Bearer " + token },
+				{ "Client-Id", clientId }
+			},
+			cpr::Timeout{ 5000 }
+		);
+
+		if (r.status_code != 200)
+		{
+			return false;
+		}
+
+		auto j = nlohmann::json::parse(r.text, nullptr, false);
+		bool hasRole = !j.is_discarded() && j.is_object() &&
+			j.contains("data") && j["data"].is_array() && !j["data"].empty();
+
+		{
+			std::lock_guard<std::mutex> lock(roleCacheMtx);
+			if (roleCache.size() > 2048) { roleCache.clear(); }
+			roleCache[cacheKey] = RoleCacheEntry{
+				hasRole,
+				now + (hasRole ? std::chrono::minutes(5) : std::chrono::seconds(15))
+			};
+		}
+
+		return hasRole;
+	}
+
+	std::string ResolveUserIdFromLogin(const std::string& rawLogin)
+	{
+		if (rawLogin.empty()) { return ""; }
+
+		std::string login = rawLogin;
+		std::transform(login.begin(), login.end(), login.begin(),
+			[](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+
+		{
+			std::lock_guard<std::mutex> lock(roleCacheMtx);
+			auto it = loginToIdCache.find(login);
+			if (it != loginToIdCache.end()) { return it->second; }
+		}
+
+		const std::string token = OAuth::AccessToken();
+		const std::string clientId = OAuth::ClientId();
+		if (token.empty() || clientId.empty()) { return ""; }
+
+		cpr::Response r = cpr::Get(
+			cpr::Url{ "https://api.twitch.tv/helix/users" },
+			cpr::Parameters{ { "login", login } },
+			cpr::Header{
+				{ "Authorization", "Bearer " + token },
+				{ "Client-Id", clientId }
+			},
+			cpr::Timeout{ 5000 }
+		);
+
+		if (r.status_code != 200) { return ""; }
+
+		auto j = nlohmann::json::parse(r.text, nullptr, false);
+		if (!j.is_discarded() && j.is_object() &&
+			j.contains("data") && j["data"].is_array() && !j["data"].empty() &&
+			j["data"][0].is_object() && j["data"][0].contains("id") && j["data"][0]["id"].is_string())
+		{
+			std::string id = j["data"][0]["id"].get<std::string>();
+			std::lock_guard<std::mutex> lock(roleCacheMtx);
+			if (loginToIdCache.size() > 1024) { loginToIdCache.clear(); }
+			loginToIdCache[login] = id;
+			return id;
+		}
+
+		return "";
+	}
+}
+
+bool SongQueue::IsUserFollower(const std::string& userId)
+{
+	return QueryHelixUserRole("follower", "https://api.twitch.tv/helix/channels/followers", userId);
+}
+
+bool SongQueue::HasWebRequestPermission(const std::string& userId, const std::string& requesterName, RequestPermission required)
+{
+	if (required == RequestPermission::Everyone) { return true; }
+
+	std::string uid = userId;
+	if (uid.empty() && !requesterName.empty() && requesterName != "Anonymous")
+	{
+		uid = ResolveUserIdFromLogin(requesterName);
+	}
+	if (uid.empty()) { return false; }
+
+	const std::string broadcasterId = OAuth::BroadcasterId();
+	if (!broadcasterId.empty() && uid == broadcasterId) { return true; }
+
+	if (required == RequestPermission::Broadcaster) { return false; }
+
+	auto isMod = [&]() { return QueryHelixUserRole("mod", "https://api.twitch.tv/helix/moderation/moderators", uid); };
+	auto isVip = [&]() { return QueryHelixUserRole("vip", "https://api.twitch.tv/helix/channels/vips", uid); };
+	auto isSub = [&]() { return QueryHelixUserRole("sub", "https://api.twitch.tv/helix/subscriptions", uid); };
+	auto isFollower = [&]() { return IsUserFollower(uid); };
+
+	switch (required)
+	{
+	case RequestPermission::Follower:    return isFollower() || isSub() || isVip() || isMod();
+	case RequestPermission::Subscriber:  return isSub() || isVip() || isMod();
+	case RequestPermission::VIP:         return isVip() || isMod();
+	case RequestPermission::Moderator:   return isMod();
+	default:                             return false;
+	}
 }
 
 const char* SongQueue::DetectImageMime(const uint8_t* data, size_t size)

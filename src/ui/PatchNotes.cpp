@@ -276,18 +276,27 @@ void PatchNotes::Render()
 	ImGui::PopStyleColor();
 	ImGui::PopFont();
 
-	const float closeW = 36.0f * dpi;
+	const float closeW = 40.0f * dpi;
 	ImGui::SetCursorPos(ImVec2(winSize.x - closeW, 0.0f));
+	ImGui::PushFont(nullptr, 24.0f);
+	ImGui::PushStyleColor(ImGuiCol_Text, theme.titleBarText);
 	ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
 	ImGui::PushStyleColor(ImGuiCol_ButtonHovered, theme.closeHovered);
 	ImGui::PushStyleColor(ImGuiCol_ButtonActive, theme.closeActive);
 	ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 0.0f);
-	if (ImGui::Button("X##ClosePatchNotes", ImVec2(closeW, titleBarH)))
+	ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0.0f, 0.0f));
+	if (ImGui::Button("\xC3\x97##ClosePatchNotes", ImVec2(closeW, titleBarH)))
 	{
 		isOpen = false;
 	}
-	ImGui::PopStyleVar();
-	ImGui::PopStyleColor(3);
+	ImGui::PopStyleVar(2);
+	ImGui::PopStyleColor(4);
+	ImGui::PopFont();
+
+	if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && ImGui::IsKeyPressed(ImGuiKey_Escape))
+	{
+		isOpen = false;
+	}
 
 	const float pad = 14.0f * dpi;
 	const float footerH = 44.0f * dpi;

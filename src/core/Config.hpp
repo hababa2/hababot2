@@ -43,10 +43,25 @@ struct PersistedSongRequest
 	int64_t lengthMs = 0;
 };
 
+enum class RequestPermission : int
+{
+	Everyone = 0,
+	Follower,
+	Subscriber,
+	VIP,
+	Moderator,
+	Broadcaster
+};
+
+const char* RequestPermissionToString(RequestPermission perm);
+RequestPermission StringToRequestPermission(std::string_view str);
+const char* RequestPermissionLabel(RequestPermission perm);
+
 struct QueueConfig
 {
 	bool requestsEnabled = true;
 	bool queueVisible = true;
+	RequestPermission requestPermission = RequestPermission::Everyone;
 	int maxRequestsPerUser = 2;
 	int maxSongLengthSec = 0;
 	std::vector<PersistedSongRequest> items;
@@ -73,6 +88,8 @@ struct ConfigSettings
 
 	std::string themeName = "Wisteria";
 	bool showChatGifs = true;
+	bool showEarlyBirdBar = false;
+	bool hasSavedEarlyBirdBar = false;
 };
 
 class Config

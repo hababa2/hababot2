@@ -2,6 +2,7 @@
 
 #include "core/Config.hpp"
 #include "core/Formatting.hpp"
+#include "core/TaskPool.hpp"
 #include "features/SongQueue.hpp"
 #include "net/OAuth.hpp"
 #include "twitch/TwitchBot.hpp"
@@ -74,6 +75,31 @@ void Commands::HandleSongRequest(const ChatMessage& msg, const std::vector<std::
 		return;
 	}
 
+	const RequestPermission reqPerm = SongQueue::GetRequestPermission();
+	bool needsFollowerCheck = false;
+	bool hasPerm = true;
+	switch (reqPerm)
+	{
+	case RequestPermission::Everyone:    hasPerm = true; break;
+	case RequestPermission::Follower:
+		if (!(msg.broadcaster || msg.mod || msg.vip || msg.subscriber))
+		{
+			needsFollowerCheck = true;
+		}
+		break;
+	case RequestPermission::Subscriber:  hasPerm = (msg.broadcaster || msg.mod || msg.vip || msg.subscriber); break;
+	case RequestPermission::VIP:         hasPerm = (msg.broadcaster || msg.mod || msg.vip); break;
+	case RequestPermission::Moderator:   hasPerm = (msg.broadcaster || msg.mod); break;
+	case RequestPermission::Broadcaster: hasPerm = msg.broadcaster; break;
+	}
+
+	if (!hasPerm)
+	{
+		TwitchBot::SendMessage("@" + msg.displayName + ", song requests are currently restricted to " +
+			std::string(RequestPermissionLabel(reqPerm)) + " only!");
+		return;
+	}
+
 	if (args.empty())
 	{
 		TwitchBot::SendMessage("Usage: !sr <Artist - Song>");
@@ -127,6 +153,22 @@ void Commands::HandleSongRequest(const ChatMessage& msg, const std::vector<std::
 	if (cleanQuery.length() < 3)
 	{
 		TwitchBot::SendMessage("Song request is too short, " + msg.displayName);
+		return;
+	}
+
+	if (needsFollowerCheck)
+	{
+		std::string uid = msg.userId;
+		std::string displayName = msg.displayName;
+		TaskPool::Post([uid = std::move(uid), displayName = std::move(displayName), cleanQuery = std::move(cleanQuery)]() mutable {
+			if (TaskPool::IsShuttingDown()) { return; }
+			if (!SongQueue::IsUserFollower(uid))
+			{
+				TwitchBot::SendMessage("@" + displayName + ", song requests are currently restricted to Followers only!");
+				return;
+			}
+			SongQueue::AddToQueue({ std::move(cleanQuery), std::move(displayName) });
+		});
 		return;
 	}
 
@@ -260,13 +302,20 @@ void Commands::HandleCloseRequests(const ChatMessage& msg, const std::vector<std
 
 void Commands::HandleCommands(const ChatMessage& msg, const std::vector<std::string>& args)
 {
+	const RequestPermission reqPerm = SongQueue::GetRequestPermission();
 	std::vector<std::string> builtInEntries;
 	for (const BuiltInCommand& cmd : builtInCommands)
 	{
 		if (cmd.aliases.empty() || cmd.description.empty()) { continue; }
 
+		std::string permTag = FormatPermissionTag(cmd.permission);
+		if (cmd.aliases[0] == "!sr" && reqPerm != RequestPermission::Everyone)
+		{
+			permTag = " [" + std::string(RequestPermissionLabel(reqPerm)) + "]";
+		}
+
 		builtInEntries.push_back(
-			JoinAliases(cmd.aliases) + FormatPermissionTag(cmd.permission) + " - " + cmd.description
+			JoinAliases(cmd.aliases) + permTag + " - " + cmd.description
 		);
 	}
 

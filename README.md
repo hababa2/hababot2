@@ -9,7 +9,7 @@ A twitch bot, chat viewer, and song queue/request manager
 * \[x] Patch notes display
 * \[x] Shared chat channel labels
 * \[x] Smoother rendering
-* \[ ] sng support
+* \[x] sng support
 * \[ ] Stage Tour support\*
 * \[ ] Support for Youtube/Kick/Tiktok chats\*
 * \[ ] Linux support\*

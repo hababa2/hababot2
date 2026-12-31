@@ -5,7 +5,7 @@ A twitch bot, chat viewer, and song queue/request manager
 ## TODO
 
 * \[x] GIFs
-* \[ ] Random song sort/selection
+* \[x] Random song sort/selection
 * \[x] Patch notes display
 * \[x] Shared chat channel labels
 * \[x] Smoother rendering

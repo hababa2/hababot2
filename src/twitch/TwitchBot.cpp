@@ -626,7 +626,8 @@ asio::awaitable<void> TwitchBot::ConnectToRelay()
 							else
 							{
 								SongQueue::SaveToConfig();
-								SendMessage("Added \"" + query + "\" to the queue (#" + std::to_string(queuePos) + ") requested by " + requester + "!");
+								SendMessage("Added \"" + query + "\" to the queue (#" + std::to_string(queuePos) + ") requested by " + requester + "!",
+									Commands::IsBuiltInAction("!sr"));
 								SongQueue::BroadcastQueue();
 							}
 						};
@@ -729,10 +730,21 @@ asio::awaitable<void> TwitchBot::RelayWriteLoop()
 }
 
 
-void TwitchBot::SendMessage(const std::string& text)
+void TwitchBot::SendMessage(const std::string& text, bool isAction)
 {
 	std::string safeText = SanitizeIrcPayload(text);
 	if (safeText.empty()) { return; }
+
+	if (safeText.size() > 4 &&
+		safeText[0] == '/' &&
+		(safeText[1] == 'm' || safeText[1] == 'M') &&
+		(safeText[2] == 'e' || safeText[2] == 'E') &&
+		safeText[3] == ' ')
+	{
+		isAction = true;
+		safeText.erase(0, 4);
+		if (safeText.empty()) { return; }
+	}
 
 	TwitchUser botSnapshot;
 	{
@@ -745,6 +757,7 @@ void TwitchBot::SendMessage(const std::string& text)
 	localEcho.displayName = botSnapshot.displayName;
 	localEcho.colorHex = botSnapshot.color;
 	localEcho.text = safeText;
+	localEcho.isAction = isAction;
 	localEcho.mod = botSnapshot.mod;
 	localEcho.broadcaster = botSnapshot.broadcaster;
 	localEcho.vip = botSnapshot.vip;
@@ -763,7 +776,8 @@ void TwitchBot::SendMessage(const std::string& text)
 	const std::string channel = OAuth::ChannelName();
 	if (!ioc || !isRunning.load() || channel.empty()) { return; }
 
-	std::string rawIrc = "PRIVMSG #" + channel + " :" + safeText + "\r\n";
+	std::string wireText = isAction ? ("/me " + safeText) : safeText;
+	std::string rawIrc = "PRIVMSG #" + channel + " :" + wireText + "\r\n";
 
 	asio::post(*ioc, [msg = std::move(rawIrc)]() mutable {
 		if (!ws) { return; }

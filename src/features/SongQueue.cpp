@@ -3,6 +3,7 @@
 #include "core/Config.hpp"
 #include "core/Formatting.hpp"
 #include "core/Paths.hpp"
+#include "features/Commands.hpp"
 #include "features/SngReader.hpp"
 #include "features/SongLibrary.hpp"
 #include "media/TextureLoader.hpp"
@@ -538,11 +539,13 @@ void SongQueue::AddToQueue(SongRequest&& request)
 		request.lengthMs = SongLibrary::FindSongLengthMs(request.request);
 	}
 
+	const bool srAction = Commands::IsBuiltInAction("!sr");
+
 	if (maxLengthSec > 0 && request.lengthMs / 1000 > static_cast<int64_t>(maxLengthSec))
 	{
 		std::string limitStr = Formatting::FormatDuration(static_cast<int64_t>(maxLengthSec) * 1000);
 		std::string songStr = Formatting::FormatDuration(request.lengthMs);
-		TwitchBot::SendMessage("That song is too long (" + songStr + "). Max allowed length is " + limitStr + ".");
+		TwitchBot::SendMessage("That song is too long (" + songStr + "). Max allowed length is " + limitStr + ".", srAction);
 		return;
 	}
 
@@ -593,17 +596,17 @@ void SongQueue::AddToQueue(SongRequest&& request)
 	{
 		std::string unit = (limit == 1) ? "song" : "songs";
 		TwitchBot::SendMessage("You already have " + std::to_string(limit) + " " + unit +
-			" in the queue! Wait for one to play, " + request.requester);
+			" in the queue! Wait for one to play, " + request.requester, srAction);
 		return;
 	}
 
 	if (!duplicateName.empty())
 	{
-		TwitchBot::SendMessage("\"" + duplicateName + "\" is already in the queue, " + request.requester);
+		TwitchBot::SendMessage("\"" + duplicateName + "\" is already in the queue, " + request.requester, srAction);
 		return;
 	}
 
-	TwitchBot::SendMessage("Added \"" + request.request + "\" to the queue (#" + std::to_string(newQueuePos) + "), " + request.requester);
+	TwitchBot::SendMessage("Added \"" + request.request + "\" to the queue (#" + std::to_string(newQueuePos) + "), " + request.requester, srAction);
 
 	BroadcastQueue();
 	SaveToConfig();

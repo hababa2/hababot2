@@ -249,7 +249,7 @@ public:
 	static awaitable<void> Run();
 	static void Render();
 
-	static void SendMessage(const std::string& text);
+	static void SendMessage(const std::string& text, bool isAction = false);
 	static void SendAlert(ChatMessage& alert);
 	static void NotifyRaid(const std::string& fromChannelName);
 

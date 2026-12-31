@@ -194,8 +194,22 @@ bool Config::Load()
 						{
 							data.customCommands[cmd] = {
 								SafeStr(val, "response", ""),
-								Commands::StringToPermission(SafeStr(val, "permission", "everyone"))
+								Commands::StringToPermission(SafeStr(val, "permission", "everyone")),
+								SafeBool(val, "isAction", false)
 							};
+						}
+					}
+				}
+
+				if (j.contains("builtin_action_commands") && j["builtin_action_commands"].is_array())
+				{
+					data.builtInActionCommands.clear();
+					for (const auto& entry : j["builtin_action_commands"])
+					{
+						if (entry.is_string())
+						{
+							std::string norm = Commands::NormalizeCommandName(entry.get<std::string>());
+							if (!norm.empty()) { data.builtInActionCommands.insert(std::move(norm)); }
 						}
 					}
 				}
@@ -319,9 +333,17 @@ void Config::Save()
 	{
 		j["custom_commands"][cmd] = {
 			{ "response", customCmd.response },
-			{ "permission", Commands::PermissionToString(customCmd.permission) }
+			{ "permission", Commands::PermissionToString(customCmd.permission) },
+			{ "isAction", customCmd.isAction }
 		};
 	}
+
+	nlohmann::json builtInActions = nlohmann::json::array();
+	for (const std::string& cmd : data.builtInActionCommands)
+	{
+		builtInActions.push_back(cmd);
+	}
+	j["builtin_action_commands"] = std::move(builtInActions);
 
 	if (data.window.hasSavedPlacement)
 	{

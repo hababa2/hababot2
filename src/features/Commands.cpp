@@ -64,14 +64,17 @@ void Commands::RegisterBuiltIn(
 
 void Commands::HandleHababot2(const ChatMessage& msg, const std::vector<std::string>& args)
 {
-	TwitchBot::SendMessage("Hababot2 is a custom Twitch chat viewer and Clone Hero song request manager, download for free here: https://github.com/hababa2/Hababot2/releases/latest");
+	TwitchBot::SendMessage("Hababot2 is a custom Twitch chat viewer and Clone Hero song request manager, download for free here: https://github.com/hababa2/Hababot2/releases/latest",
+		IsBuiltInAction("!hababot2"));
 }
 
 void Commands::HandleSongRequest(const ChatMessage& msg, const std::vector<std::string>& args)
 {
+	const bool srAction = IsBuiltInAction("!sr");
+
 	if (!SongQueue::RequestsEnabled())
 	{
-		TwitchBot::SendMessage("The queue is currently closed!");
+		TwitchBot::SendMessage("The queue is currently closed!", srAction);
 		return;
 	}
 
@@ -96,13 +99,13 @@ void Commands::HandleSongRequest(const ChatMessage& msg, const std::vector<std::
 	if (!hasPerm)
 	{
 		TwitchBot::SendMessage("@" + msg.displayName + ", song requests are currently restricted to " +
-			std::string(RequestPermissionLabel(reqPerm)) + " only!");
+			std::string(RequestPermissionLabel(reqPerm)) + " only!", srAction);
 		return;
 	}
 
 	if (args.empty())
 	{
-		TwitchBot::SendMessage("Usage: !sr <Artist - Song>");
+		TwitchBot::SendMessage("Usage: !sr <Artist - Song>", srAction);
 		return;
 	}
 
@@ -118,7 +121,7 @@ void Commands::HandleSongRequest(const ChatMessage& msg, const std::vector<std::
 	auto firstNonWs = cleanQuery.find_first_not_of(" \t");
 	if (firstNonWs == std::string::npos)
 	{
-		TwitchBot::SendMessage("Usage: !sr <Artist - Song>");
+		TwitchBot::SendMessage("Usage: !sr <Artist - Song>", srAction);
 		return;
 	}
 	cleanQuery.erase(0, firstNonWs);
@@ -126,7 +129,7 @@ void Commands::HandleSongRequest(const ChatMessage& msg, const std::vector<std::
 	size_t spaceAfterCmd = cleanQuery.find_first_of(" \t");
 	if (spaceAfterCmd == std::string::npos)
 	{
-		TwitchBot::SendMessage("Usage: !sr <Artist - Song>");
+		TwitchBot::SendMessage("Usage: !sr <Artist - Song>", srAction);
 		return;
 	}
 	std::string leadingCmd = cleanQuery.substr(0, spaceAfterCmd);
@@ -140,7 +143,7 @@ void Commands::HandleSongRequest(const ChatMessage& msg, const std::vector<std::
 	firstNonWs = cleanQuery.find_first_not_of(" \t");
 	if (firstNonWs == std::string::npos)
 	{
-		TwitchBot::SendMessage("Usage: !sr <Artist - Song>");
+		TwitchBot::SendMessage("Usage: !sr <Artist - Song>", srAction);
 		return;
 	}
 	cleanQuery.erase(0, firstNonWs);
@@ -152,7 +155,7 @@ void Commands::HandleSongRequest(const ChatMessage& msg, const std::vector<std::
 
 	if (cleanQuery.length() < 3)
 	{
-		TwitchBot::SendMessage("Song request is too short, " + msg.displayName);
+		TwitchBot::SendMessage("Song request is too short, " + msg.displayName, srAction);
 		return;
 	}
 
@@ -160,11 +163,11 @@ void Commands::HandleSongRequest(const ChatMessage& msg, const std::vector<std::
 	{
 		std::string uid = msg.userId;
 		std::string displayName = msg.displayName;
-		TaskPool::Post([uid = std::move(uid), displayName = std::move(displayName), cleanQuery = std::move(cleanQuery)]() mutable {
+		TaskPool::Post([uid = std::move(uid), displayName = std::move(displayName), cleanQuery = std::move(cleanQuery), srAction]() mutable {
 			if (TaskPool::IsShuttingDown()) { return; }
 			if (!SongQueue::IsUserFollower(uid))
 			{
-				TwitchBot::SendMessage("@" + displayName + ", song requests are currently restricted to Followers only!");
+				TwitchBot::SendMessage("@" + displayName + ", song requests are currently restricted to Followers only!", srAction);
 				return;
 			}
 			SongQueue::AddToQueue({ std::move(cleanQuery), std::move(displayName) });
@@ -177,11 +180,13 @@ void Commands::HandleSongRequest(const ChatMessage& msg, const std::vector<std::
 
 void Commands::HandleList(const ChatMessage& msg, const std::vector<std::string>& args)
 {
-	TwitchBot::SendMessage("Browse songs and request from here: https://songs.hababot2.com/" + OAuth::ChannelName());
+	TwitchBot::SendMessage("Browse songs and request from here: https://songs.hababot2.com/" + OAuth::ChannelName(),
+		IsBuiltInAction("!list"));
 }
 
 void Commands::HandleQueue(const ChatMessage& msg, const std::vector<std::string>& args)
 {
+	const bool qAction = IsBuiltInAction("!queue");
 	bool requestsEnabled = true;
 	std::vector<PersistedSongRequest> items;
 
@@ -195,11 +200,11 @@ void Commands::HandleQueue(const ChatMessage& msg, const std::vector<std::string
 	{
 		if (requestsEnabled)
 		{
-			TwitchBot::SendMessage("The song queue is empty! Use !sr <Artist - Song> to request a song.");
+			TwitchBot::SendMessage("The song queue is empty! Use !sr <Artist - Song> to request a song.", qAction);
 		}
 		else
 		{
-			TwitchBot::SendMessage("The song queue is currently empty and requests are closed.");
+			TwitchBot::SendMessage("The song queue is currently empty and requests are closed.", qAction);
 		}
 		return;
 	}
@@ -261,16 +266,17 @@ void Commands::HandleQueue(const ChatMessage& msg, const std::vector<std::string
 		out += linkSuffix;
 	}
 
-	TwitchBot::SendMessage(out);
+	TwitchBot::SendMessage(out, qAction);
 }
 
 void Commands::HandleOpenRequests(const ChatMessage& msg, const std::vector<std::string>& args)
 {
 	if (!HasCommandPermission(msg, CommandPermission::Moderator)) { return; }
 
+	const bool openAction = IsBuiltInAction("!openrequests");
 	if (SongQueue::RequestsEnabled())
 	{
-		TwitchBot::SendMessage("Song requests are already open!");
+		TwitchBot::SendMessage("Song requests are already open!", openAction);
 		return;
 	}
 
@@ -279,16 +285,17 @@ void Commands::HandleOpenRequests(const ChatMessage& msg, const std::vector<std:
 		Config::data.queue.requestsEnabled = true;
 	}
 	SongQueue::BroadcastState();
-	TwitchBot::SendMessage("Song requests are now OPEN! Use !sr <Artist - Song> or https://songs.hababot2.com/" + OAuth::ChannelName());
+	TwitchBot::SendMessage("Song requests are now OPEN! Use !sr <Artist - Song> or https://songs.hababot2.com/" + OAuth::ChannelName(), openAction);
 }
 
 void Commands::HandleCloseRequests(const ChatMessage& msg, const std::vector<std::string>& args)
 {
 	if (!HasCommandPermission(msg, CommandPermission::Moderator)) { return; }
 
+	const bool closeAction = IsBuiltInAction("!closerequests");
 	if (!SongQueue::RequestsEnabled())
 	{
-		TwitchBot::SendMessage("Song requests are already closed!");
+		TwitchBot::SendMessage("Song requests are already closed!", closeAction);
 		return;
 	}
 
@@ -297,7 +304,7 @@ void Commands::HandleCloseRequests(const ChatMessage& msg, const std::vector<std
 		Config::data.queue.requestsEnabled = false;
 	}
 	SongQueue::BroadcastState();
-	TwitchBot::SendMessage("Song requests are now CLOSED!");
+	TwitchBot::SendMessage("Song requests are now CLOSED!", closeAction);
 }
 
 void Commands::HandleCommands(const ChatMessage& msg, const std::vector<std::string>& args)
@@ -354,20 +361,21 @@ void Commands::HandleCommands(const ChatMessage& msg, const std::vector<std::str
 	}
 	std::sort(customEntries.begin(), customEntries.end());
 
+	const bool cmdAction = IsBuiltInAction("!commands");
 	if (builtInEntries.empty() && customEntries.empty())
 	{
-		TwitchBot::SendMessage("No commands available.");
+		TwitchBot::SendMessage("No commands available.", cmdAction);
 		return;
 	}
 
 	if (!builtInEntries.empty())
 	{
-		SendChunkedChat(builtInEntries, "Builtin Commands: ");
+		SendChunkedChat(builtInEntries, "Builtin Commands: ", cmdAction);
 	}
 
 	if (!customEntries.empty())
 	{
-		SendChunkedChat(customEntries, "Custom Commands: ");
+		SendChunkedChat(customEntries, "Custom Commands: ", cmdAction);
 	}
 }
 
@@ -417,7 +425,7 @@ std::string Commands::FormatPermissionTag(CommandPermission perm)
 	return " [" + label + "]";
 }
 
-void Commands::SendChunkedChat(const std::vector<std::string>& entries, const std::string& prefix)
+void Commands::SendChunkedChat(const std::vector<std::string>& entries, const std::string& prefix, bool isAction)
 {
 	constexpr size_t MaxTwitchLen = 450;
 	const std::string sep = " | ";
@@ -431,7 +439,7 @@ void Commands::SendChunkedChat(const std::vector<std::string>& entries, const st
 
 		if (!firstInChunk && current.size() + needed > MaxTwitchLen)
 		{
-			TwitchBot::SendMessage(current);
+			TwitchBot::SendMessage(current, isAction);
 			current = entry;
 			firstInChunk = false;
 		}
@@ -445,7 +453,7 @@ void Commands::SendChunkedChat(const std::vector<std::string>& entries, const st
 
 	if (!firstInChunk)
 	{
-		TwitchBot::SendMessage(current);
+		TwitchBot::SendMessage(current, isAction);
 	}
 }
 
@@ -653,16 +661,16 @@ void Commands::BindCustomCommand(const std::string& cmd, const CustomCommand& cu
 	commandRegistry[cmd] = [customCmd](const ChatMessage& msg, const std::vector<std::string>& args) {
 		if (!HasCommandPermission(msg, customCmd.permission)) { return; }
 		std::string response = ExpandCommandTemplate(customCmd.response, msg, args);
-		TwitchBot::SendMessage(response);
+		TwitchBot::SendMessage(response, customCmd.isAction);
 	};
 }
 
-bool Commands::UpsertCustomCommand(const std::string& rawCmd, const std::string& responseTemplate, CommandPermission perm)
+bool Commands::UpsertCustomCommand(const std::string& rawCmd, const std::string& responseTemplate, CommandPermission perm, bool isAction)
 {
 	std::string cmd = NormalizeCommandName(rawCmd);
 	if (cmd.size() < 2 || responseTemplate.empty() || IsBuiltInCommand(cmd)) { return false; }
 
-	CustomCommand customCmd{ responseTemplate, perm };
+	CustomCommand customCmd{ responseTemplate, perm, isAction };
 	{
 		std::lock_guard<std::mutex> lock(Config::mtx);
 		Config::data.customCommands[cmd] = customCmd;
@@ -670,6 +678,25 @@ bool Commands::UpsertCustomCommand(const std::string& rawCmd, const std::string&
 	BindCustomCommand(cmd, customCmd);
 	Config::Save();
 	return true;
+}
+
+bool Commands::IsBuiltInAction(const std::string& primaryCmd)
+{
+	std::string norm = NormalizeCommandName(primaryCmd);
+	std::lock_guard<std::mutex> lock(Config::mtx);
+	return Config::data.builtInActionCommands.contains(norm);
+}
+
+void Commands::SetBuiltInAction(const std::string& primaryCmd, bool isAction)
+{
+	std::string norm = NormalizeCommandName(primaryCmd);
+	if (norm.empty()) { return; }
+	{
+		std::lock_guard<std::mutex> lock(Config::mtx);
+		if (isAction) { Config::data.builtInActionCommands.insert(norm); }
+		else { Config::data.builtInActionCommands.erase(norm); }
+	}
+	Config::Save();
 }
 
 void Commands::RemoveCustomCommand(const std::string& cmd)

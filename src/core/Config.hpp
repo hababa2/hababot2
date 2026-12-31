@@ -4,8 +4,9 @@
 
 #include <mutex>
 #include <string>
-#include <vector>
 #include <unordered_map>
+#include <unordered_set>
+#include <vector>
 
 struct WindowConfig
 {
@@ -79,6 +80,7 @@ struct CustomCommand
 {
 	std::string response;
 	CommandPermission permission = CommandPermission::Everyone;
+	bool isAction = false;
 };
 
 struct ConfigSettings
@@ -88,6 +90,7 @@ struct ConfigSettings
 	std::string currentSongPath;
 	std::vector<std::string> songFolders;
 	std::unordered_map<std::string, CustomCommand> customCommands;
+	std::unordered_set<std::string> builtInActionCommands = { "!sr", "!openrequests", "!closerequests" };
 
 	WindowConfig window;
 	std::string oauthAccessToken;

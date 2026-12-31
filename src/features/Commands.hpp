@@ -41,8 +41,11 @@ public:
 	static std::string NormalizeCommandName(std::string cmd);
 	static bool IsBuiltInCommand(const std::string& cmd);
 	static void BindCustomCommand(const std::string& cmd, const CustomCommand& customCmd);
-	static bool UpsertCustomCommand(const std::string& rawCmd, const std::string& responseTemplate, CommandPermission perm);
+	static bool UpsertCustomCommand(const std::string& rawCmd, const std::string& responseTemplate, CommandPermission perm, bool isAction = false);
 	static void RemoveCustomCommand(const std::string& cmd);
+
+	static bool IsBuiltInAction(const std::string& primaryCmd);
+	static void SetBuiltInAction(const std::string& primaryCmd, bool isAction);
 
 	static bool HasCommandPermission(const ChatMessage& msg, CommandPermission required);
 	static const char* PermissionToString(CommandPermission perm);
@@ -62,7 +65,7 @@ private:
 	static std::string EnsureBang(const std::string& cmd);
 	static std::string JoinAliases(std::vector<std::string> aliases);
 	static std::string FormatPermissionTag(CommandPermission perm);
-	static void SendChunkedChat(const std::vector<std::string>& entries, const std::string& prefix);
+	static void SendChunkedChat(const std::vector<std::string>& entries, const std::string& prefix, bool isAction = false);
 
 	static std::mutex registryMtx;
 	static std::unordered_map<std::string, CommandCallback> commandRegistry;
